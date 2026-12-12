@@ -6,6 +6,13 @@
 import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
+const BOM = "\uFEFF";
+
+/** JSON.parse rejects a byte order mark, which some Windows editors put at the start of a file. */
+function stripBom(text) {
+  return text.startsWith(BOM) ? text.slice(1) : text;
+}
+
 /**
  * Read a JSON config file.
  * Returns { exists, data, text, error }. `error` is set when the file exists
@@ -22,7 +29,7 @@ export function readConfig(file, key) {
   if (text.trim() === "") return { exists: true, data: {}, text };
   let data;
   try {
-    data = JSON.parse(text);
+    data = JSON.parse(stripBom(text));
   } catch (err) {
     return { exists: true, text, error: `the file is not valid JSON (${err.message})` };
   }
@@ -70,12 +77,13 @@ export function mergedText(config, key, name, entry) {
   if (!config.exists || config.text.trim() === "") return JSON.stringify(next, null, "  ") + "\n";
   try {
     const text = editInPlace(config.text, key, name, entry);
-    if (deepEqual(JSON.parse(text), next)) return text;
+    if (deepEqual(JSON.parse(stripBom(text)), next)) return text;
   } catch {
     // Fall back to a full write below.
   }
   const newline = config.text.endsWith("\n") ? "\n" : "";
-  return JSON.stringify(next, null, detectIndent(config.text)) + newline;
+  const bom = config.text.startsWith(BOM) ? BOM : "";
+  return bom + JSON.stringify(next, null, detectIndent(config.text)) + newline;
 }
 
 /** Parse valid JSON text into spans: each object holds its members with their positions. */
