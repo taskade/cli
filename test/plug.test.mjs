@@ -224,6 +224,20 @@ test("cursor: invalid JSON is refused and left unchanged", async (t) => {
   assert.deepEqual(backups(cursorFile(box)), []);
 });
 
+test("cursor: a file that starts with a byte order mark is merged and keeps it", async (t) => {
+  const box = sandbox(t);
+  const text = '\uFEFF{\n  "mcpServers": {\n    "other": { "url": "https://other.example.com/mcp" }\n  }\n}\n';
+  writeJson(cursorFile(box), null, text);
+  const r = await runCli(box, ["plug", "cursor", "--yes"]);
+  assert.equal(r.code, 0, r.stderr);
+  const written = readFileSync(cursorFile(box), "utf8");
+  assert.ok(written.startsWith("\uFEFF{"), "the byte order mark stays at the start");
+  assert.deepEqual(JSON.parse(written.slice(1)), {
+    mcpServers: { other: { url: "https://other.example.com/mcp" }, taskade: { url: SERVER } },
+  });
+  assert.equal(backups(cursorFile(box)).length, 1);
+});
+
 test("cursor: a non-object mcpServers is refused", async (t) => {
   const box = sandbox(t);
   writeJson(cursorFile(box), { mcpServers: [] });
