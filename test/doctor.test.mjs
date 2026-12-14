@@ -164,3 +164,37 @@ test("doctor fails on an invalid config file of an installed client", async (t) 
   assert.equal(r.code, 1);
   assert.match(r.stdout, /^fail\s+Cursor: .*not valid JSON/m);
 });
+
+test("doctor discovers OpenID Connect metadata appended to an issuer path", async (t) => {
+  const box = sandbox(t);
+  const server = createServer((req, res) => {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    if (req.url === "/mcp" && req.method === "POST") {
+      res.writeHead(401, { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource"` });
+      return res.end();
+    }
+    if (req.url === "/.well-known/oauth-protected-resource") {
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ resource: `${base}/mcp`, authorization_servers: [`${base}/tenant/`] }));
+    }
+    if (req.url === "/tenant/.well-known/openid-configuration") {
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(
+        JSON.stringify({
+          issuer: `${base}/tenant`,
+          authorization_endpoint: `${base}/tenant/authorize`,
+          token_endpoint: `${base}/tenant/token`,
+          registration_endpoint: `${base}/tenant/register`,
+          code_challenge_methods_supported: ["S256"],
+        }),
+      );
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const r = await runCli(box, ["doctor"], { TASKADE_MCP_URL: `http://127.0.0.1:${server.address().port}/mcp` });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^ok\s+Authorization server: .*\/tenant\/\.well-known\/openid-configuration$/m);
+});
