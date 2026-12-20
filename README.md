@@ -27,6 +27,7 @@ Set up Taskade for me. Read and follow https://www.taskade.com/SKILL.md
 - The Taskade skills: [taskade/skills](https://github.com/taskade/skills)
 - The Taskade MCP server and plugin: [taskade/mcp](https://github.com/taskade/mcp)
 - The hosted server guide: [Hosted Taskade MCP](https://www.taskade.com/docs/mcp/hosted-mcp)
+- The Taskade documentation: [docs.taskade.com](https://docs.taskade.com) (open source at [taskade/docs](https://github.com/taskade/docs))
 
 The hosted server is `https://www.taskade.com/mcp`. It works on every Taskade plan, Free included. Clients sign in with your Taskade account in the browser (OAuth), so you need no token.
 
