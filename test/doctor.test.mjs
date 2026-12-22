@@ -89,13 +89,24 @@ test("doctor --json prints the result as JSON", async (t) => {
   assert.equal(JSON.parse(bad.stdout).ok, false);
 });
 
-test("doctor reports a 403 with the plan step", async (t) => {
+test("doctor reports a 403 and points to the reason", async (t) => {
   const box = sandbox(t);
   const server = await fakeMcpServer(t, "forbidden");
   const r = await runCli(box, ["doctor"], { TASKADE_MCP_URL: server.url, TASKADE_TOKEN: GOOD });
   assert.equal(r.code, 1);
   assert.match(r.stdout, /refused access \(403: MCP access is not available/);
-  assert.match(r.stdout, /Next: Use a workspace on a paid Taskade plan/);
+  assert.match(r.stdout, /Next: Act on the reason above\./);
+  assert.doesNotMatch(r.stdout, /paid/i);
+});
+
+test("doctor reports an empty tool list without asking for a paid plan", async (t) => {
+  const box = sandbox(t);
+  const server = await fakeMcpServer(t, "empty");
+  const r = await runCli(box, ["doctor"], { TASKADE_MCP_URL: server.url, TASKADE_TOKEN: GOOD });
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /lists no tools/);
+  assert.match(r.stdout, /Next: On a Free workspace, verify your email address/);
+  assert.doesNotMatch(r.stdout, /paid/i);
 });
 
 test("doctor reports a server that is down", async (t) => {
