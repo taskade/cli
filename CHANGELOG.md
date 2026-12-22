@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.3
+
+Versions 0.2.1 and 0.2.2 were never published to npm. This version carries their changes too.
+
+### Fixed
+
+- `plug` and `doctor` read a JSON config file that starts with a byte order mark. `plug` keeps the mark when it writes the file. (#9)
+- `doctor` finds the sign-in metadata of a server whose issuer has a path. An invalid issuer URL gives a failed check and no crash. (#11)
+
 ## 0.2.2
 
 Version 0.2.1 was never published to npm. This version carries the text changes of 0.2.1 too.
