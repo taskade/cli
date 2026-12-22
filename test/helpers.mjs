@@ -97,7 +97,7 @@ export async function runInTerminal(box, args, { answer = false, extraEnv = {} }
 
 /**
  * A fake MCP server on 127.0.0.1. `mode` sets the answer for the good token:
- * "json", "sse", or "forbidden". The good token is "tskdp_good_token_123".
+ * "json", "sse", "forbidden", or "empty" (no tools). The good token is "tskdp_good_token_123".
  * Every request is recorded in `requests`.
  */
 export async function fakeMcpServer(t, mode = "json") {
@@ -147,7 +147,7 @@ export async function fakeMcpServer(t, mode = "json") {
     const result =
       message.method === "initialize"
         ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } }
-        : { tools: [{ name: "list_spaces" }, { name: "create_task" }] };
+        : { tools: mode === "empty" ? [] : [{ name: "list_spaces" }, { name: "create_task" }] };
     const answer = { jsonrpc: "2.0", id: message.id, result };
     const headers = message.method === "initialize" ? { "mcp-session-id": "session-1" } : {};
     if (mode === "sse") {

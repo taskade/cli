@@ -290,7 +290,7 @@ async function checkToken(url, token, add, version) {
         "token",
         "fail",
         `The server accepted the token but refused access (403: ${await readError(res)}).`,
-        "Use a workspace on a paid Taskade plan. Every paid plan includes the hosted MCP server.",
+        "Act on the reason above. On a Free workspace, verify your email address. If the reason names the plan, check the plan of the workspace in Taskade.",
       );
       return null;
     }
@@ -336,7 +336,12 @@ async function checkToken(url, token, add, version) {
   if (!list) return undefined;
   const names = (list.result?.tools || []).map((t) => t?.name).filter((n) => typeof n === "string");
   if (names.length === 0) {
-    add("token", "fail", "The token works, but the server lists no tools.", "Use a workspace on a paid Taskade plan.");
+    add(
+      "token",
+      "fail",
+      "The token works, but the server lists no tools.",
+      "On a Free workspace, verify your email address, then run doctor again.",
+    );
     return undefined;
   }
   add("token", "ok", "The token works and the server lists its tools.");
