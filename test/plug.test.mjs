@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { calls, fakeCommand, runCli, runInTerminal, sandbox } from "./helpers.mjs";
+import { calls, downUrl, fakeCommand, runCli, runInTerminal, sandbox } from "./helpers.mjs";
 
 const SERVER = "https://www.taskade.com/mcp";
 const TOKEN = "tskdp_secret_value_0123456789";
@@ -222,6 +222,42 @@ test("cursor: invalid JSON is refused and left unchanged", async (t) => {
   assert.match(r.stderr, /Nothing changed/);
   assert.equal(readFileSync(cursorFile(box), "utf8"), text);
   assert.deepEqual(backups(cursorFile(box)), []);
+});
+
+test("cursor: a file that starts with a byte order mark is merged and keeps it", async (t) => {
+  const box = sandbox(t);
+  const text = '\uFEFF{\n  "mcpServers": {\n    "other": { "url": "https://other.example.com/mcp" }\n  }\n}\n';
+  writeJson(cursorFile(box), null, text);
+  const r = await runCli(box, ["plug", "cursor", "--yes"]);
+  assert.equal(r.code, 0, r.stderr);
+  const written = readFileSync(cursorFile(box), "utf8");
+  assert.ok(written.startsWith("\uFEFF{"), "the byte order mark stays at the start");
+  assert.deepEqual(JSON.parse(written.slice(1)), {
+    mcpServers: { other: { url: "https://other.example.com/mcp" }, taskade: { url: SERVER } },
+  });
+  assert.equal(backups(cursorFile(box)).length, 1);
+});
+
+test("cursor: a full rewrite of a file that starts with a byte order mark keeps the mark", async (t) => {
+  const box = sandbox(t);
+  // JSON.parse uses the last of two equal keys. The in-place edit changes the first one,
+  // so its check fails and the CLI writes the whole file again.
+  const text = '\uFEFF{\n    "mcpServers": {},\n    "mcpServers": { "other": { "url": "https://other.example.com/mcp" } }\n}\n';
+  writeJson(cursorFile(box), null, text);
+  const r = await runCli(box, ["plug", "cursor", "--yes"]);
+  assert.equal(r.code, 0, r.stderr);
+  const expected = { mcpServers: { other: { url: "https://other.example.com/mcp" }, taskade: { url: SERVER } } };
+  assert.equal(readFileSync(cursorFile(box), "utf8"), "\uFEFF" + JSON.stringify(expected, null, 4) + "\n");
+  const [backup] = backups(cursorFile(box));
+  assert.equal(readFileSync(join(box.home, ".cursor", backup), "utf8"), text, "the backup equals the old file");
+});
+
+test("doctor reads a client config that starts with a byte order mark", async (t) => {
+  const box = sandbox(t);
+  writeJson(cursorFile(box), null, "\uFEFF" + JSON.stringify({ mcpServers: { taskade: { url: SERVER } } }));
+  const r = await runCli(box, ["doctor", "--json"], { TASKADE_MCP_URL: await downUrl() });
+  const cursor = JSON.parse(r.stdout).checks.filter((c) => c.message.startsWith("Cursor: "));
+  assert.deepEqual(cursor.map((c) => c.status), ["ok"]);
 });
 
 test("cursor: a non-object mcpServers is refused", async (t) => {
