@@ -163,11 +163,18 @@ async function checkServer(url, add, io) {
   }
   add("server", "ok", `Sign-in metadata: ${match[1]}`);
 
-  const issuer = new URL(servers[0]);
-  const suffix = issuer.pathname === "/" ? "" : issuer.pathname.replace(/\/$/, "");
+  let issuer;
+  try {
+    issuer = new URL(servers[0]);
+  } catch {
+    add("server", "fail", `The sign-in metadata at ${match[1]} has an invalid authorization_servers URL: ${servers[0]}.`);
+    return;
+  }
+  const suffix = issuer.pathname === "/" ? "" : issuer.pathname.replace(/\/+$/, "");
   const candidates = [
     `${issuer.origin}/.well-known/oauth-authorization-server${suffix}`,
     `${issuer.origin}/.well-known/openid-configuration${suffix}`,
+    ...(suffix ? [`${issuer.origin}${suffix}/.well-known/openid-configuration`] : []),
   ];
   let meta;
   let metaUrl;
