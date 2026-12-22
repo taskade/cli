@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.2
+
+Version 0.2.1 was never published to npm. This version carries the text changes of 0.2.1 too.
+
+### Changed
+
+- The README links the open-source Taskade docs at docs.taskade.com.
+
+### Fixed
+
+- `doctor` no longer tells a user to buy a paid plan when the server answers 403 or lists no tools. The hosted MCP server works on every Taskade plan, Free included. The advice now points to the reason that the server gives, and says that a Free workspace needs a verified email address. (#12)
+- `doctor` also looks for the sign-in metadata at `<issuer>/.well-known/openid-configuration` when the issuer URL has a path. An invalid issuer URL is now a failed check, not a crash. (#11)
+- `plug` and `doctor` read a JSON config file that starts with a UTF-8 byte order mark. `plug` keeps the mark when it writes the file. (#9)
+
 ## 0.2.1
 
 ### Changed
