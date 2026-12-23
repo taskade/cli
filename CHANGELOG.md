@@ -5,6 +5,7 @@
 ### Changed
 
 - `plug claude-desktop` prints a Claude link that opens the connector form with the Taskade URL filled in. The 3 steps stay below it as the second path. In a terminal and with `--yes`, it copies the link in place of the URL. With `--json`, the new key `link` holds the link, and `copied` refers to it. (#24)
+- The README says in its first sentence what the CLI does, and it answers common questions. The npm description starts with "Official Taskade CLI", the homepage is the MCP page of the Taskade docs, and the package has the keyword `claude-desktop`. (#25)
 
 ## 0.3.0
 
