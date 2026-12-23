@@ -28,6 +28,15 @@ export function redact(text) {
     .replace(/tskdp_[^\s"'\\…]+/gi, (secret) => mask(secret));
 }
 
+/** Redact each JSON string by its decoded value: a file can hold a letter of the token as a \u escape. */
+function redactJson(text) {
+  return text.replace(/"[^"\\]*(?:\\.[^"\\]*)*"/g, (raw) => {
+    const value = JSON.parse(raw);
+    const safe = redact(value);
+    return safe === value ? raw : JSON.stringify(safe);
+  });
+}
+
 function show(value) {
   return JSON.stringify(value, null, 2)
     .split("\n")
@@ -343,7 +352,7 @@ async function plugJsonFile(ctx, { file, key, next }) {
   const text = mergedText(config, key, SERVER_NAME, entry);
   out(config.exists ? "The change:" : "The new file:");
   if (existing) out("The file has a different taskade entry. The - lines show it and the + lines show the new entry.");
-  out(lineDiff(config.exists ? config.text : "", text));
+  out(redactJson(lineDiff(config.exists ? config.text : "", text)));
   if (!(await confirm(ctx, `Write ${shown}?`))) return 0;
 
   let backup;
