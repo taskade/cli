@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { test } from "node:test";
 import { calls, claudePlugin, codexPlugin, downUrl, fakeCommand, gitFolders, runCli, runInTerminal, sandbox } from "./helpers.mjs";
@@ -92,9 +92,16 @@ test("plug claude-desktop --print gives the link, then the 3 steps, and copies n
   assert.match(r.stdout, /with the Taskade URL filled in/);
   assert.match(r.stdout, /an owner adds the connector for the whole organization/);
   assert.match(r.stdout, /1\. .*Connectors/);
-  assert.match(r.stdout, /2\. .*Add custom connector.*https:\/\/www\.taskade\.com\/mcp/);
+  // Each sentence of a step has its own line.
+  assert.match(r.stdout, /2\. .*Add custom connector"\.\n     Type Taskade as the name and paste https:\/\/www\.taskade\.com\/mcp as the URL\.\n/);
   assert.match(r.stdout, /3\. .*sign in/);
-  assert.match(r.stdout, /cannot add one for you/);
+  // The reason comes before the link, so that the user knows why the CLI gives steps.
+  const reason = r.stdout.indexOf("This CLI cannot add one for you.");
+  assert.ok(reason >= 0 && reason < link, r.stdout);
+  // Only the line of the link is longer than 80 columns. The link must stay in one piece.
+  assert.deepEqual(r.stdout.split("\n").filter((line) => line.length > 80 && !line.includes(CLAUDE_LINK)).map((line) => line.trim()), [
+    'Keep the default sign-in settings and click "Continue" until you can click "Add".',
+  ]);
   assert.doesNotMatch(r.stdout, /Copied/);
   assert.deepEqual(calls(box, CLIPBOARD), []);
 });
@@ -163,8 +170,13 @@ test("plug with no client lists the clients on the machine and changes nothing",
   const r = await runCli(box, ["plug"]);
   assert.equal(r.code, 0);
   assert.match(r.stdout, /Claude Code\s+npx @taskade\/cli plug claude-code/);
-  assert.match(r.stdout, /Cursor\s+npx @taskade\/cli plug cursor/);
-  assert.match(r.stdout, /Not found: .*Codex/);
+  assert.match(r.stdout, /Grok Build \(formerly Cursor\)\s+npx @taskade\/cli plug cursor/);
+  // A client that the CLI did not find has its command too, under "Not found:".
+  const [found, missing] = r.stdout.split("\n\nNot found:\n");
+  assert.match(found, /^MCP clients on this machine:\n {2}Claude Code .*\n {2}Grok Build .*$/);
+  assert.match(missing, /^ {2}Claude Desktop\s+npx @taskade\/cli plug claude-desktop\n {2}Codex\s+npx @taskade\/cli plug codex\n {2}VS Code\s+npx @taskade\/cli plug vscode\n/);
+  assert.match(missing, /\nTo connect a client that the CLI did not find, run its command\.\n/);
+  assert.ok(r.stdout.split("\n").every((line) => line.length <= 80), r.stdout);
   assert.deepEqual(calls(box, "claude"), []);
   assert.deepEqual(readdirSync(join(box.home, ".cursor")), []);
 });
@@ -174,6 +186,12 @@ test("connect is an alias of plug", async (t) => {
   const r = await runCli(box, ["connect"]);
   assert.equal(r.code, 0);
   assert.match(r.stdout, /No supported MCP client found/);
+  // With no client, the list still gives the command of each client, so the user has a next step.
+  for (const id of ["claude-code", "claude-desktop", "cursor", "codex", "vscode"]) {
+    assert.match(r.stdout, new RegExp(`^ {2}\\S.*  npx @taskade/cli plug ${id}$`, "m"), id);
+  }
+  assert.doesNotMatch(r.stdout, /Not found:/);
+  assert.ok(r.stdout.endsWith("\nNothing changed.\n"));
 });
 
 // JSON merge
@@ -341,7 +359,7 @@ test("doctor reads a client config that starts with a byte order mark", async (t
   const box = sandbox(t);
   writeJson(cursorFile(box), null, "\uFEFF" + JSON.stringify({ mcpServers: { taskade: { url: SERVER } } }));
   const r = await runCli(box, ["doctor", "--json"], { TASKADE_MCP_URL: await downUrl() });
-  const cursor = JSON.parse(r.stdout).checks.filter((c) => c.message.startsWith("Cursor: "));
+  const cursor = JSON.parse(r.stdout).checks.filter((c) => c.message.startsWith("Grok Build (formerly Cursor): "));
   assert.deepEqual(cursor.map((c) => c.status), ["ok"]);
 });
 
@@ -493,8 +511,9 @@ test("claude-code with a plugin for all projects says already connected and runs
   assert.deepEqual(terminal.questions, []);
   for (const r of [missing, yes, print, terminal]) {
     assert.equal(r.code, 0, r.stderr);
-    assert.match(r.stdout, /through the plugin taskade@taskade-skills\. Already connected\. Nothing changed\.\nTo sign in again: /);
+    assert.match(r.stdout, /through the plugin taskade@taskade-skills\.\nAlready connected\. Nothing changed\.\nTo sign in again: /);
     assert.doesNotMatch(r.stdout, /To apply it, run/);
+    assert.doesNotMatch(r.stdout, /claude mcp add/, "a client that has the server gets no command");
   }
   assert.deepEqual(calls(box, "claude"), []);
 });
@@ -677,7 +696,7 @@ test("codex with a plugin says already connected, and --token adds an entry", as
   codexPlugin(box, { url: SERVER });
   const r = await runCli(box, ["plug", "codex", "--yes"]);
   assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /through the plugin taskade@taskade-skills\. Already connected\. Nothing changed\.\nIf Codex asks you to sign in, run: codex mcp login taskade\n$/);
+  assert.match(r.stdout, /^Codex has the taskade server through the plugin taskade@taskade-skills\.\nAlready connected\. Nothing changed\.\nIf Codex asks you to sign in, run: codex mcp login taskade\n$/);
   assert.deepEqual(calls(box, "codex"), []);
   const token = await runCli(box, ["plug", "codex", "--yes", "--token"], { TASKADE_TOKEN: TOKEN });
   assert.equal(token.code, 0, token.stderr);
@@ -708,7 +727,7 @@ test("claude-desktop copies the link when a clipboard command exists, and opens 
   const yes = await runCli(box, ["plug", "claude-desktop", "--yes"], extraEnv);
   for (const r of [terminal, yes]) {
     assert.equal(r.code, 0, r.stderr);
-    assert.ok(r.stdout.includes(`\nCopied the link to the clipboard (${CLIPBOARD}). For the 3 steps, copy the URL from step 2.\n`), r.stdout);
+    assert.ok(r.stdout.includes(`\nCopied the link to the clipboard (${CLIPBOARD}).\nFor the 3 steps, copy the URL from step 2.\n`), r.stdout);
   }
   assert.deepEqual(calls(box, CLIPBOARD).map((c) => c.input), [CLAUDE_LINK, CLAUDE_LINK]);
   for (const name of ["open", "xdg-open"]) assert.deepEqual(calls(box, name), []);
@@ -874,7 +893,7 @@ test("--json --yes: applied, for each client", async (t) => {
     ["claude-code", "claude", "Start Claude Code, type /mcp, select taskade, and sign in."],
     ["codex", "codex", "Start Codex and type /mcp to see the taskade server."],
     ["vscode", "code", "In VS Code, run MCP: List Servers, start taskade, and sign in when VS Code asks."],
-    ["cursor", null, "Open Cursor Settings, then MCP. Find taskade and sign in when Cursor asks."],
+    ["cursor", null, "Open the settings of Grok Build (formerly Cursor), then MCP. Find taskade and sign in when the editor asks."],
   ]) {
     const box = sandbox(t);
     if (command) fakeCommand(box, command);
@@ -937,7 +956,7 @@ test("--json with an equal entry: already_connected, with the sign-in step", asy
   for (const [client, next] of [
     ["claude-code", /^To sign in again: start Claude Code/],
     ["codex", /codex mcp login taskade$/],
-    ["cursor", /^To sign in again: open Cursor Settings/],
+    ["cursor", /^To sign in again: open the settings of Grok Build \(formerly Cursor\), then MCP\. Find taskade and sign in when the editor asks\.$/],
   ]) {
     const result = await plugJson(box, [client, "--yes"]);
     assert.equal(result.action, "already_connected", client);
@@ -1045,6 +1064,8 @@ test("a failed add after a removed entry says so, and changed is true", async (t
   const text = await runCli(box, ["plug", "claude-code", "--yes"], env);
   assert.equal(text.code, 1);
   assert.match(text.stderr, /claude mcp add failed \(exit code 3\)\. The old taskade entry is already removed\./);
+  // The terminal gets the next step too. The entry is gone, so the user needs the command that adds it.
+  assert.ok(text.stderr.endsWith("\nTo add the new entry, run: npx @taskade/cli plug claude-code --yes\n"), text.stderr);
   const result = await plugJson(box, ["claude-code", "--yes"], env);
   assert.equal(result.action, "failed");
   assert.equal(result.changed, true);
@@ -1210,11 +1231,12 @@ test("CLAUDE_CONFIG_DIR moves the user file of Claude Code, for plug and for doc
   const box = sandbox(t);
   fakeCommand(box, "claude");
   const dir = join(box.root, "claude-config");
+  const before = await runCli(box, ["plug", "claude-code"], { CLAUDE_CONFIG_DIR: dir });
+  assert.ok(before.stdout.includes(`Claude Code keeps the server in ${join(dir, ".claude.json")}, for all of your projects.`));
   writeJson(join(dir, ".claude.json"), { mcpServers: { taskade: { type: "http", url: SERVER } } });
   const env = { CLAUDE_CONFIG_DIR: dir, TASKADE_MCP_URL: await downUrl() };
   const text = await runCli(box, ["plug", "claude-code"], { CLAUDE_CONFIG_DIR: dir });
-  assert.ok(text.stdout.includes(`Claude Code keeps the server in ${join(dir, ".claude.json")}, for all of your projects.`));
-  assert.match(text.stdout, /Already connected/);
+  assert.ok(text.stdout.startsWith(`Claude Code already has this taskade server in ${join(dir, ".claude.json")}.\nAlready connected. Nothing changed.\n`));
   const doctor = await runCli(box, ["doctor", "--json"], env);
   const claude = JSON.parse(doctor.stdout).checks.filter((c) => c.message.startsWith("Claude Code: "));
   assert.deepEqual(claude.map((c) => c.status), ["ok"]);
@@ -1233,4 +1255,159 @@ test("a relative config folder starts at the current folder, and file is the abs
     assert.equal(result.action, "already_connected", client);
     assert.equal(result.file, file);
   }
+});
+
+// The next step in the text output
+
+test("a client command that is not on PATH: nothing changed, the step to get it, then the command to run", async (t) => {
+  const box = sandbox(t);
+  for (const [client, command, step, flags] of [
+    ["claude-code", "claude", "Install Claude Code: https://code.claude.com/docs/en/setup", []],
+    ["claude-code", "claude", "Install Claude Code: https://code.claude.com/docs/en/setup", ["--project"]],
+    ["codex", "codex", "Install Codex: npm install -g @openai/codex (see https://github.com/openai/codex)", []],
+    ["vscode", "code", "Add the code command to your PATH: https://code.visualstudio.com/docs/configure/command-line", []],
+  ]) {
+    const apply = ["npx @taskade/cli plug", client, ...flags, "--yes"].join(" ");
+    for (const args of [[], ["--yes"]]) {
+      const r = await runCli(box, ["plug", client, ...flags, ...args]);
+      assert.equal(r.code, 0, r.stderr);
+      assert.ok(r.stdout.includes(`\nThe ${command} command is not on your PATH. Nothing changed.\n${step}\nThen run: ${apply}\n`), r.stdout);
+    }
+  }
+  const vscode = await runCli(box, ["plug", "vscode"]);
+  assert.ok(vscode.stdout.endsWith("\nOr write .vscode/mcp.json in this folder: npx @taskade/cli plug vscode --project\n"));
+});
+
+test("an equal entry gives the place of the entry and the step to sign in again, and shows no command", async (t) => {
+  const box = sandbox(t);
+  for (const name of ["claude", "codex"]) fakeCommand(box, name);
+  writeJson(cursorFile(box), { mcpServers: { taskade: { url: SERVER } } });
+  writeJson(join(box.cwd, ".vscode", "mcp.json"), { servers: { taskade: { type: "http", url: SERVER } } });
+  writeJson(join(box.home, ".claude.json"), { mcpServers: { taskade: { type: "http", url: SERVER } } });
+  writeJson(join(box.home, ".codex", "config.toml"), null, `[mcp_servers.taskade]\nurl = "${SERVER}"\n`);
+  const same = "Already connected. Nothing changed.";
+  for (const [args, lines] of [
+    [
+      ["cursor"],
+      [
+        `Grok Build (formerly Cursor) reads ${join("~", ".cursor", "mcp.json")}.`,
+        `The file already has this taskade entry. ${same}`,
+        "To sign in again: open the settings of Grok Build (formerly Cursor), then MCP.",
+        "Find taskade and sign in when the editor asks.",
+      ],
+    ],
+    [
+      ["vscode", "--project"],
+      [
+        `VS Code reads ${join(realpathSync(box.cwd), ".vscode", "mcp.json")}.`,
+        `The file already has this taskade entry. ${same}`,
+        "To sign in again: open .vscode/mcp.json in VS Code.",
+        "Click Start above taskade, and sign in when VS Code asks.",
+      ],
+    ],
+    [
+      ["claude-code"],
+      [
+        `Claude Code already has this taskade server in ${join("~", ".claude.json")}.`,
+        same,
+        "To sign in again: start Claude Code, type /mcp, select taskade, and sign in.",
+      ],
+    ],
+    [
+      ["codex"],
+      [`Codex already has this taskade server in ${join("~", ".codex", "config.toml")}.`, same, "If Codex asks you to sign in, run: codex mcp login taskade"],
+    ],
+  ]) {
+    for (const mode of [[], ["--yes"], ["--print"]]) {
+      const r = await runCli(box, ["plug", ...args, ...mode]);
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(r.stdout, lines.join("\n") + "\n", args.join(" "));
+    }
+  }
+  assert.deepEqual([...calls(box, "claude"), ...calls(box, "codex")], []);
+});
+
+test("an equal entry with a token gives no sign-in step, and Codex still names the variable to set", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "codex");
+  writeJson(cursorFile(box), { mcpServers: { taskade: { url: SERVER, headers: { Authorization: `Bearer ${TOKEN}` } } } });
+  writeJson(join(box.home, ".codex", "config.toml"), null, `[mcp_servers.taskade]\nurl = "${SERVER}"\nbearer_token_env_var = "TASKADE_TOKEN"\n`);
+  const cursor = await runCli(box, ["plug", "cursor", "--token"], { TASKADE_TOKEN: TOKEN });
+  assert.ok(cursor.stdout.endsWith("\nThe file already has this taskade entry. Already connected. Nothing changed.\n"), cursor.stdout);
+  const codex = await runCli(box, ["plug", "codex", "--token"], { TASKADE_TOKEN: TOKEN });
+  assert.ok(codex.stdout.endsWith("\nAlready connected. Nothing changed.\nSet TASKADE_TOKEN in the environment where Codex runs.\n"), codex.stdout);
+  for (const r of [cursor, codex]) {
+    assert.equal(r.code, 0, r.stderr);
+    assert.doesNotMatch(r.stdout, /sign in/);
+    noTokenIn(r);
+  }
+});
+
+test("print mode names the step after the change, and its last line gives the command that applies it", async (t) => {
+  const box = sandbox(t);
+  const step = "open the settings of Grok Build (formerly Cursor), then MCP.\nFind taskade and sign in when the editor asks.\n";
+  const print = await runCli(box, ["plug", "cursor"]);
+  assert.ok(print.stdout.endsWith(`}\nAfter the change: ${step}Nothing changed. To apply it, run: npx @taskade/cli plug cursor --yes\n`), print.stdout);
+  assert.doesNotMatch(print.stdout, /Next: /);
+  const yes = await runCli(box, ["plug", "cursor", "--yes"]);
+  assert.ok(yes.stdout.includes(`\nWrote ${join("~", ".cursor", "mcp.json")}.\nNext: ${step}Then try this prompt`), yes.stdout);
+});
+
+test("a different entry: the two lines about the diff come before it", async (t) => {
+  const box = sandbox(t);
+  writeJson(cursorFile(box), { mcpServers: { taskade: { url: "https://example.com/mcp" } } });
+  const r = await runInTerminal(box, ["plug", "cursor"], { answer: false });
+  assert.ok(r.stdout.includes("\nThe file has a different taskade entry.\nThe - lines show it and the + lines show the new entry.\nThe change:\n"), r.stdout);
+});
+
+test("a file that JSON.parse refuses: the CLI names the JSON that it reads", async (t) => {
+  const box = sandbox(t);
+  const rule = "The CLI reads only JSON with no comment and no trailing comma.";
+  writeJson(join(box.cwd, ".vscode", "mcp.json"), null, '{\n  // my servers\n  "servers": {}\n}\n');
+  const comment = await runCli(box, ["plug", "vscode", "--project"]);
+  assert.equal(comment.code, 1);
+  assert.ok(comment.stderr.includes(`. Nothing changed.\n${rule}\nFix the file, or add this entry by hand:\n{\n`), comment.stderr);
+  // The result object keeps its text, and the rule stays out of it.
+  const result = await plugJson(box, ["vscode", "--project"]);
+  assert.match(result.error, /not valid JSON .*\. Nothing changed\.$/);
+  assert.ok(!JSON.stringify(result).includes("trailing comma"));
+  // A file that is JSON, but not the JSON of a config, gets no rule about comments.
+  writeJson(cursorFile(box), { mcpServers: [] });
+  const shape = await runCli(box, ["plug", "cursor"]);
+  assert.equal(shape.code, 1);
+  assert.ok(shape.stderr.includes(". Nothing changed.\nFix the file, or add this entry by hand:\n"), shape.stderr);
+});
+
+test("the token warning has one sentence on each line, and names the profile of VS Code", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "code");
+  const env = { TASKADE_TOKEN: TOKEN };
+  const file = join("~", ".cursor", "mcp.json");
+  const cursor = await runCli(box, ["plug", "cursor", "--token"], env);
+  assert.ok(cursor.stdout.includes(`\nWarning: ${file} will hold your token.\nAnyone who can read the file can use your Taskade account.\n`), cursor.stdout);
+  assert.ok(cursor.stdout.includes("\nThe block shows only the start of your token.\nWrite the file with --yes to put the full token in it.\n"));
+  const vscode = await runCli(box, ["plug", "vscode", "--token"], env);
+  assert.ok(
+    vscode.stdout.includes("\nWarning: your VS Code user profile will hold your token.\nAnyone who can read the profile can use your Taskade account.\n"),
+    vscode.stdout,
+  );
+  // The result object holds the same sentences as one text.
+  assert.equal((await plugJson(box, ["cursor", "--token"], env)).warning, `${file} will hold your token. Anyone who can read the file can use your Taskade account.`);
+  assert.equal(
+    (await plugJson(box, ["vscode", "--token"], env)).warning,
+    "Your VS Code user profile will hold your token. Anyone who can read the profile can use your Taskade account.",
+  );
+  for (const r of [cursor, vscode]) noTokenIn(r);
+});
+
+test("--token with no TASKADE_TOKEN gives the three steps", async (t) => {
+  const box = sandbox(t);
+  const r = await runCli(box, ["plug", "cursor", "--token"]);
+  assert.equal(r.code, 1);
+  assert.equal(
+    r.stderr,
+    "--token reads the token from TASKADE_TOKEN, and TASKADE_TOKEN is not set.\n" +
+      "Create a token at https://www.taskade.com/settings/api\n" +
+      "Then set TASKADE_TOKEN to it, and run the command again.\n",
+  );
 });

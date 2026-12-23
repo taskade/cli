@@ -8,6 +8,7 @@
 // https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http
 
 import { CLIENTS, DEFAULT_SERVER_URL, RUN, SERVER_NAME, TOKEN_PAGE, clientEntries, pluginServers, sameUrl, serverUrl } from "./clients.mjs";
+import { JSON_RULE } from "./config-file.mjs";
 import { redact } from "./plug.mjs";
 import { getEnv, tildify } from "./system.mjs";
 
@@ -16,7 +17,14 @@ const TIMEOUT_MS = 15000;
 
 export async function doctor(io, opts) {
   const checks = [];
-  const add = (group, status, message, next) => checks.push({ group, status, message, ...(next ? { next } : {}) });
+  // The sentences of each check, for the terminal. The result object holds one text for `message` and for `next`.
+  const layout = [];
+  /** `message` and `next` are a text or a list of sentences. */
+  const add = (group, status, message, next) => {
+    const one = (text) => [].concat(text).join(" ");
+    checks.push({ group, status, message: one(message), ...(next ? { next: one(next) } : {}) });
+    layout.push({ message: [].concat(message), next: [].concat(next || []) });
+  };
   let tools;
 
   let url;
@@ -34,7 +42,7 @@ export async function doctor(io, opts) {
     await checkServer(url, add, io);
     const token = (getEnv(io.env, "TASKADE_TOKEN") || "").trim();
     if (!token) {
-      add("token", "skip", "TASKADE_TOKEN is not set, so the token check is skipped. Clients that sign in need no token.");
+      add("token", "skip", ["TASKADE_TOKEN is not set, so the token check is skipped.", "Clients that sign in need no token."]);
     } else if (/\s/.test(token)) {
       add("token", "fail", "TASKADE_TOKEN holds a space or a line break.", "Set TASKADE_TOKEN to the token only.");
     } else {
@@ -53,30 +61,42 @@ export async function doctor(io, opts) {
   }
 
   const out = (text = "") => io.stdout.write(redact(text) + "\n");
+  // A text that fits in 80 columns stays on one line. A longer text gets one line for each sentence, under the first one.
+  const lines = (start, sentences) => {
+    const text = start + sentences.join(" ");
+    out(text.length <= 80 ? text : start + sentences.join("\n" + " ".repeat(start.length)));
+  };
   const mark = { ok: "ok  ", fail: "fail", skip: "--  " };
   out(`Taskade doctor${url ? ` (server: ${url})` : ""}`);
   let group = null;
-  for (const c of checks) {
+  checks.forEach((c, i) => {
     if (c.group !== group) {
       out();
       if (c.group === "clients") out("Clients (read only):");
       group = c.group;
     }
-    out(`${mark[c.status]}  ${c.message}`);
-    if (c.next) out(`      Next: ${c.next}`);
+    lines(`${mark[c.status]}  `, layout[i].message);
+    if (c.next) lines("      Next: ", layout[i].next);
     if (c.group === "token" && c.status === "ok" && opts.verbose && tools) {
       for (const name of tools) out(`      - ${name}`);
     }
-  }
+  });
   out();
-  out(ok ? "Every check passed." : "A check failed. Read each fail line. A Next line gives the step when the CLI knows one.");
+  if (ok) {
+    out("Every check passed.");
+  } else {
+    out("A check failed. Read each fail line.");
+    out("A Next line gives the step when the CLI knows one.");
+  }
   return ok ? 0 : 1;
 }
 
 function describeError(err) {
   if (err?.name === "TimeoutError" || err?.name === "AbortError") return `no answer in ${TIMEOUT_MS / 1000} seconds`;
   const cause = err?.cause?.code || err?.cause?.message;
-  return cause ? `${err.message} (${cause})` : String(err?.message || err);
+  // "fetch failed" is the text of Node.js for each network error. The cause tells them apart.
+  const message = err?.message === "fetch failed" ? "no connection" : err?.message;
+  return cause ? `${message} (${cause})` : String(message || err);
 }
 
 async function readError(res) {
@@ -144,12 +164,15 @@ async function checkServer(url, add, io) {
     add(
       "server",
       "fail",
-      `Without sign-in the server must answer 401 and name its sign-in metadata. It answered ${res.status}${match ? "" : " with no resource_metadata"}.`,
-      "Check the server URL. The hosted server is https://www.taskade.com/mcp.",
+      [
+        "Without sign-in the server must answer 401 and name its sign-in metadata.",
+        `It answered ${res.status}${match ? "" : " with no resource_metadata"}.`,
+      ],
+      ["Check the server URL.", "The hosted server is https://www.taskade.com/mcp."],
     );
     return;
   }
-  add("server", "ok", "The server answers. Without sign-in it returns 401 and names its sign-in metadata.");
+  add("server", "ok", ["The server answers.", "Without sign-in it returns 401 and names its sign-in metadata."]);
 
   let resource;
   try {
@@ -167,7 +190,7 @@ async function checkServer(url, add, io) {
     add(
       "server",
       "fail",
-      `The sign-in metadata names ${resource.resource}, not ${url}. Clients refuse to sign in for it.`,
+      [`The sign-in metadata names ${resource.resource}, not ${url}.`, "Clients refuse to sign in for it."],
       "Use the URL that the metadata names.",
     );
     return;
@@ -278,7 +301,7 @@ async function checkToken(url, token, add, version) {
       return null;
     }
     if (res.status >= 300 && res.status < 400) {
-      add("token", "fail", `The server answered ${step} with a redirect (${res.status}). The CLI does not send the token on.`);
+      add("token", "fail", [`The server answered ${step} with a redirect (${res.status}).`, "The CLI does not send the token on."]);
       return null;
     }
     if (res.status === 401) {
@@ -295,7 +318,11 @@ async function checkToken(url, token, add, version) {
         "token",
         "fail",
         `The server accepted the token but refused access (403: ${await readError(res)}).`,
-        "Act on the reason above. On a Free workspace, verify your email address. If the reason names the plan, check the plan of the workspace in Taskade.",
+        [
+          "Act on the reason above.",
+          "On a Free workspace, verify your email address.",
+          "If the reason names the plan, check the plan of the workspace in Taskade.",
+        ],
       );
       return null;
     }
@@ -373,7 +400,7 @@ function checkClient(io, client, add, url) {
     add(
       "clients",
       "skip",
-      `${client.name}: installed. Claude keeps connectors in your Claude account, so the CLI cannot read them.`,
+      [`${client.name}: installed.`, "Claude keeps connectors in your Claude account, so the CLI cannot read them."],
       "In Claude Desktop, open Customize, then Connectors, and look for Taskade.",
     );
     return;
@@ -384,7 +411,9 @@ function checkClient(io, client, add, url) {
   // Claude Code drops the server of a plugin when an entry has the same URL.
   if (!found.some((p) => sameUrl(p.entry.url, url))) found.push(...pluginServers(io, client.id, url));
   for (const p of broken) {
-    add("clients", "fail", `${client.name}: ${tildify(io, p.file)}: ${p.error}.`, "Fix the file. The client cannot read it either.");
+    // A client such as VS Code reads a file with comments. Only for another error, the client fails too.
+    const why = p.syntax ? JSON_RULE : "The client cannot read it either.";
+    add("clients", "fail", `${client.name}: ${tildify(io, p.file)}: ${p.error}.`, ["Fix the file.", why]);
   }
   if (found.length) {
     // The CLI refuses some values of TASKADE_MCP_URL. Then there is no `url`, and the hosted address is the right one.
@@ -398,8 +427,11 @@ function checkClient(io, client, add, url) {
     }
     return;
   }
-  const where = client.id === "vscode" ? " in .vscode/mcp.json of this folder. The CLI cannot read the user profile" : "";
-  add("clients", "skip", `${client.name}: installed, no taskade server found${where}.`, `${RUN} plug ${client.id}`);
+  const message =
+    client.id === "vscode"
+      ? [`${client.name}: installed, no taskade server found in .vscode/mcp.json of this folder.`, "The CLI cannot read the user profile."]
+      : `${client.name}: installed, no taskade server found.`;
+  add("clients", "skip", message, `${RUN} plug ${client.id}`);
 }
 
 /**

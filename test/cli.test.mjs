@@ -93,15 +93,15 @@ test("TASKADE_MCP_URL must be https, except for localhost", async (t) => {
 test("plug --json gives one object on stdout for a wrong argument", async (t) => {
   const box = sandbox(t);
   for (const [args, error, client] of [
-    [["plug", "cursor", "--force", "--json"], /^Unknown option: --force$/, "cursor"],
-    [["plug", "--json", "cursor", "--verbose"], /^The option --verbose does not apply to plug\.$/, "cursor"],
-    [["connect", "cursor", "codex", "--json"], /^Too many arguments for connect: codex$/, "cursor"],
+    [["plug", "cursor", "--force", "--json"], /^Unknown option: --force\nThe options of plug are --yes, --print, --project, --token and --json\.$/, "cursor"],
+    [["plug", "--json", "cursor", "--verbose"], /^The option --verbose does not apply to plug\.\nThe options of plug are --yes, /, "cursor"],
+    [["connect", "cursor", "codex", "--json"], /^Too many arguments for connect: codex\nconnect takes one client\. Run it one time for each client\.$/, "cursor"],
     [["plug", "cursor", "--print", "--yes", "--json"], /^Use --print or --yes, not both\.$/, "cursor"],
     [["plug", "--json", TOKEN], /^Never pass a token on the command line/, null],
     [["plug", `--token=${TOKEN}`, "--json"], /^Never pass a token on the command line/, null],
     [["plug", "--token", "abc123notaclient", "--json"], /^Never pass a token on the command line/, null],
-    [["plug", `--header=Authorization: Bearer ${TOKEN}`, "--json"], /^Unknown option: --header=Authorization: Bearer tskdp_…$/, null],
-    [["plug", "--header=Bearer\tabcdefghijkl", "--json"], /^Unknown option: --header=Bearer\tabcdef…$/, null],
+    [["plug", `--header=Authorization: Bearer ${TOKEN}`, "--json"], /^Unknown option: --header=Authorization: Bearer tskdp_…\nThe options of plug are /, null],
+    [["plug", "--header=Bearer\tabcdefghijkl", "--json"], /^Unknown option: --header=Bearer\tabcdef…\nThe options of plug are /, null],
   ]) {
     const r = await runCli(box, args);
     assert.equal(r.code, 1, args.join(" "));
@@ -133,4 +133,40 @@ test("the help, README.md and AGENTS.md name each client and each action, and ll
     for (const client of CLIENTS) for (const alias of client.aliases) assert.ok(text.includes(`\`${alias}\``), `${name}: ${alias}`);
     for (const action of actions) assert.ok(text.includes(`| \`${action}\` |`), `${name}: ${action}`);
   }
+});
+
+test("the help fits in 80 columns, gives examples before the commands, and names Grok Build", () => {
+  const text = helpText();
+  for (const line of text.split("\n")) assert.ok(line.length <= 80, line);
+  assert.ok(text.indexOf("\nEXAMPLES\n") > 0 && text.indexOf("\nEXAMPLES\n") < text.indexOf("\nCOMMANDS\n"));
+  assert.match(text, /^ {2}npx @taskade\/cli plug {2,}List the clients on this machine\.$/m);
+  assert.match(text, /^ {2}--yes, -y {3}Apply the change with no question\.$/m);
+  assert.ok(text.includes("\n  The client cursor is Grok Build (formerly Cursor).\n"));
+});
+
+test("a wrong argument gives the next step", async (t) => {
+  const box = sandbox(t);
+  for (const [args, lines] of [
+    [["plgu"], ["Unknown command: plgu", 'Use plug, doctor or help. Run "npx @taskade/cli help" to see the options.']],
+    [["--jsno"], ["Unknown option: --jsno", 'Run "npx @taskade/cli help" to see the options.']],
+    [["plgu", "--jsno"], ["Unknown option: --jsno", 'Run "npx @taskade/cli help" to see the options.']],
+    [["plug", "cursor", "--jsno"], ["Unknown option: --jsno", "The options of plug are --yes, --print, --project, --token and --json."]],
+    [["whoami", "--jsno"], ["Unknown option: --jsno", "The options of whoami are --json and --verbose."]],
+    [["doctor", "--yes"], ["The option --yes does not apply to doctor.", "The options of doctor are --json and --verbose."]],
+    [["plug", "cursor", "codex"], ["Too many arguments for plug: codex", "plug takes one client. Run it one time for each client."]],
+    [["doctor", "extra"], ["Too many arguments for doctor: extra", "doctor takes no argument."]],
+    [
+      ["plug", "grok-build"],
+      ["Unknown client: grok-build", "Known clients: claude-code, claude-desktop, cursor, codex, vscode", "The client cursor is Grok Build (formerly Cursor)."],
+    ],
+  ]) {
+    const r = await runCli(box, args);
+    assert.equal(r.code, 1, args.join(" "));
+    assert.equal(r.stdout, "");
+    assert.equal(r.stderr, lines.join("\n") + "\n");
+  }
+  // The refusal of a token already holds its next step.
+  const refused = await runCli(box, ["plug", "cursor", `--token=${TOKEN}`]);
+  assert.match(refused.stderr, /then add --token\.\n$/);
+  assert.doesNotMatch(refused.stderr, /The options of/);
 });

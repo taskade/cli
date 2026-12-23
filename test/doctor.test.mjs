@@ -134,7 +134,8 @@ test("doctor reports a server that is down", async (t) => {
   const box = sandbox(t);
   const r = await runCli(box, ["doctor"], { TASKADE_MCP_URL: await downUrl() });
   assert.equal(r.code, 1);
-  assert.match(r.stdout, /^fail\s+Cannot reach http:\/\/127\.0\.0\.1:\d+\/mcp/m);
+  assert.match(r.stdout, /^fail\s+Cannot reach http:\/\/127\.0\.0\.1:\d+\/mcp: no connection \(\w+\)\.$/m);
+  assert.doesNotMatch(r.stdout, /fetch failed/, "the text of Node.js for each network error says nothing to the user");
 });
 
 test("doctor never sends the token on through a redirect", async (t) => {
@@ -182,7 +183,7 @@ test("doctor lists the clients and their taskade entries, read only", async (t) 
   mkdirSync(join(box.cwd, ".vscode"));
   writeFileSync(join(box.cwd, ".vscode", "mcp.json"), "{ not json");
   const r = await runCli(box, ["doctor"], { TASKADE_MCP_URL: server.url });
-  assert.match(r.stdout, /^ok\s+Cursor: taskade server in ~[\\/]\.cursor[\\/]mcp\.json \(user, sign-in\)/m);
+  assert.match(r.stdout, /^ok\s+Grok Build \(formerly Cursor\): taskade server in ~[\\/]\.cursor[\\/]mcp\.json \(user, sign-in\)/m);
   assert.match(r.stdout, /^--\s+Codex: not found on this machine\./m);
   assert.equal(r.code, 0, "an invalid file of a client that is not installed is not checked");
 });
@@ -194,7 +195,7 @@ test("doctor masks a token in the URL of a config entry", async (t) => {
   mkdirSync(join(box.home, ".cursor"));
   writeFileSync(join(box.home, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { taskade: entry } }));
   const text = await runCli(box, ["doctor"], { TASKADE_MCP_URL: server.url });
-  assert.match(text.stdout, /^ok\s+Cursor: taskade server in .* points at http:\/\/127\.0\.0\.1:\d+\/mcp\?token=tskdp_…$/m);
+  assert.match(text.stdout, /^ok\s+Grok Build \(formerly Cursor\): taskade server in .* points at http:\/\/127\.0\.0\.1:\d+\/mcp\?token=tskdp_…$/m);
   const json = await runCli(box, ["doctor", "--json"], { TASKADE_MCP_URL: server.url });
   assert.ok(JSON.parse(json.stdout).checks.some((c) => c.message.endsWith("/mcp?token=tskdp_…")));
   for (const r of [text, json]) {
@@ -210,7 +211,7 @@ test("doctor fails on an invalid config file of an installed client", async (t) 
   writeFileSync(join(box.home, ".cursor", "mcp.json"), "{ not json");
   const r = await runCli(box, ["doctor"], { TASKADE_MCP_URL: server.url });
   assert.equal(r.code, 1);
-  assert.match(r.stdout, /^fail\s+Cursor: .*not valid JSON/m);
+  assert.match(r.stdout, /^fail\s+Grok Build \(formerly Cursor\): .*not valid JSON/m);
 });
 
 test("doctor discovers OpenID Connect metadata appended to an issuer path", async (t) => {
@@ -307,7 +308,7 @@ test("the last line of a failed doctor does not promise a Next line", async (t) 
   assert.ok(checks.some((c) => c.status === "fail" && !c.next));
   const r = await runCli(box, ["doctor"], env);
   assert.equal(r.code, 1);
-  assert.ok(r.stdout.endsWith("\nA check failed. Read each fail line. A Next line gives the step when the CLI knows one.\n"));
+  assert.ok(r.stdout.endsWith("\nA check failed. Read each fail line.\nA Next line gives the step when the CLI knows one.\n"));
 });
 
 // An entry that runs a command
@@ -329,7 +330,7 @@ test("doctor names the command of an entry with no URL, and never its token", as
     const text = await runCli(box, ["doctor"], { TASKADE_MCP_URL: server.url });
     assert.ok(text.stdout.includes(`mcp.json ${end}\n`), text.stdout);
     const json = await runCli(box, ["doctor", "--json"], { TASKADE_MCP_URL: server.url });
-    const check = JSON.parse(json.stdout).checks.find((c) => c.message.startsWith("Cursor: "));
+    const check = JSON.parse(json.stdout).checks.find((c) => c.message.startsWith("Grok Build (formerly Cursor): "));
     assert.equal(check.status, "ok");
     assert.ok(check.message.endsWith(`mcp.json ${end}`), check.message);
     for (const r of [text, json]) {
@@ -782,4 +783,66 @@ test("doctor names the servers that a client loads when it has an entry and a pl
     assert.equal(codex.length, 1);
     assert.match(codex[0], /in ~[\\/]\.codex[\\/]config\.toml \(user, sign-in\)/);
   }
+});
+
+// The layout of the text
+
+test("doctor gives each sentence of a long check its own line, and the result object keeps one text", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "code");
+  const server = await fakeMcpServer(t, "forbidden");
+  const env = { TASKADE_MCP_URL: server.url };
+  const text = await runCli(box, ["doctor"], env);
+  for (const lines of [
+    // A check that fits in 80 columns stays on one line.
+    [`ok    Node.js ${process.version}. This CLI needs Node.js 18 or later.`],
+    ["ok    The server answers.", "      Without sign-in it returns 401 and names its sign-in metadata."],
+    ["--    TASKADE_TOKEN is not set, so the token check is skipped.", "      Clients that sign in need no token."],
+    [
+      "--    VS Code: installed, no taskade server found in .vscode/mcp.json of this folder.",
+      "      The CLI cannot read the user profile.",
+      "      Next: npx @taskade/cli plug vscode",
+    ],
+  ]) {
+    assert.ok(text.stdout.includes(`\n${lines.join("\n")}\n`), `${lines[0]}\n${text.stdout}`);
+  }
+  const { checks } = JSON.parse((await runCli(box, ["doctor", "--json"], env)).stdout);
+  const messages = checks.map((c) => c.message);
+  assert.ok(messages.includes("The server answers. Without sign-in it returns 401 and names its sign-in metadata."));
+  assert.ok(messages.includes("TASKADE_TOKEN is not set, so the token check is skipped. Clients that sign in need no token."));
+  assert.ok(messages.includes("VS Code: installed, no taskade server found in .vscode/mcp.json of this folder. The CLI cannot read the user profile."));
+
+  // A long Next line: each sentence starts under the first one.
+  const refused = await runCli(box, ["doctor"], { ...env, TASKADE_TOKEN: GOOD });
+  assert.ok(
+    refused.stdout.includes(
+      "\n      Next: Act on the reason above.\n" +
+        "            On a Free workspace, verify your email address.\n" +
+        "            If the reason names the plan, check the plan of the workspace in Taskade.\n",
+    ),
+    refused.stdout,
+  );
+  const json = JSON.parse((await runCli(box, ["doctor", "--json"], { ...env, TASKADE_TOKEN: GOOD })).stdout);
+  assert.equal(
+    json.checks.find((c) => c.group === "token").next,
+    "Act on the reason above. On a Free workspace, verify your email address. If the reason names the plan, check the plan of the workspace in Taskade.",
+  );
+});
+
+test("doctor: the next step for a file that JSON.parse refuses names the JSON that the CLI reads", async (t) => {
+  const box = sandbox(t);
+  const server = await fakeMcpServer(t);
+  const env = { TASKADE_MCP_URL: server.url };
+  const file = join(box.home, ".cursor", "mcp.json");
+  mkdirSync(dirname(file));
+  const next = async () => JSON.parse((await runCli(box, ["doctor", "--json"], env)).stdout).checks.find((c) => c.status === "fail").next;
+
+  // Some clients read a file with comments, so the CLI does not say that the client cannot read the file.
+  writeFileSync(file, '{\n  // my servers\n  "mcpServers": {}\n}\n');
+  assert.equal(await next(), "Fix the file. The CLI reads only JSON with no comment and no trailing comma.");
+  const text = await runCli(box, ["doctor"], env);
+  assert.ok(text.stdout.includes("\n      Next: Fix the file.\n            The CLI reads only JSON with no comment and no trailing comma.\n"), text.stdout);
+
+  writeFileSync(file, '{ "mcpServers": [] }');
+  assert.equal(await next(), "Fix the file. The client cannot read it either.");
 });
