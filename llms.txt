@@ -4,7 +4,7 @@
 
 The server is https://www.taskade.com/mcp. It works on every Taskade plan, Free included. The sign-in opens in the browser and needs no token. The CLI needs Node.js 18 or later and has no dependencies.
 
-The official npm package is `@taskade/cli`, and its source is https://github.com/taskade/cli.
+The official npm package is `@taskade/cli`, and its source is https://github.com/taskade/cli. The npm packages `taskade` and `taskade-cli` run the same CLI.
 
 - `npx -y @taskade/cli plug`: list the MCP clients on this machine. It changes nothing.
 - `npx -y @taskade/cli plug <client> --json`: show the change for one client as one JSON object. It changes nothing.
