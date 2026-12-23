@@ -18,9 +18,20 @@ import {
 import { deepEqual, lineDiff, mergedText, readConfig, writeConfig } from "./config-file.mjs";
 import { copyToClipboard, getEnv, homeDir, mask, runCommand, tildify, which } from "./system.mjs";
 
-/** Replace every Bearer value in a text with its first 6 characters. */
+/**
+ * Replace every Bearer value and every Taskade token in a text with its first 6 characters.
+ * An entry of the local package keeps the token in "env", with no Bearer word.
+ */
 export function redact(text) {
-  return String(text).replace(/(Bearer\s+)([^\s"'\\]+)/g, (_, prefix, secret) => prefix + mask(secret));
+  return String(text)
+    .replace(/(Bearer\s+)([^\s"'\\]+)/g, (_, prefix, secret) => prefix + mask(secret))
+    .replace(/tskdp_[^\s"'\\…]+/gi, (secret) => mask(secret));
+}
+
+/** A file can hold a letter of a token as a \u escape. Decode such a line, so that redact finds the token. */
+function decodeToken(line) {
+  const decoded = line.replace(/\\u00[3-7][\da-fA-F]/g, (escape) => JSON.parse(`"${escape}"`));
+  return /tskdp_/i.test(decoded) ? decoded : line;
 }
 
 function show(value) {
@@ -338,7 +349,8 @@ async function plugJsonFile(ctx, { file, key, next }) {
   const text = mergedText(config, key, SERVER_NAME, entry);
   out(config.exists ? "The change:" : "The new file:");
   if (existing) out("The file has a different taskade entry. The - lines show it and the + lines show the new entry.");
-  out(lineDiff(config.exists ? config.text : "", text));
+  const diff = lineDiff(config.exists ? config.text : "", text);
+  out(diff.split("\n").map(decodeToken).join("\n"));
   if (!(await confirm(ctx, `Write ${shown}?`))) return 0;
 
   let backup;

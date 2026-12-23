@@ -1,6 +1,6 @@
 {
   "name": "@taskade/cli",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Connect Claude Code, Codex, Grok Build (formerly Cursor), VS Code or Claude Desktop to the hosted Taskade MCP server, and check the connection.",
   "type": "module",
   "bin": {

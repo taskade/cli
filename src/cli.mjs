@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { CLIENTS, DEFAULT_SERVER_URL, RUN, findClient } from "./clients.mjs";
 import { doctor } from "./doctor.mjs";
-import { plug } from "./plug.mjs";
+import { plug, redact } from "./plug.mjs";
 
 export const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
@@ -102,7 +102,7 @@ export async function main(argv, io) {
   io = { version: VERSION, ...io };
   const parsed = parseArgs(argv);
   if (parsed.error) {
-    io.stderr.write(parsed.error + "\n");
+    io.stderr.write(redact(parsed.error) + "\n");
     return 1;
   }
   const { opts, positionals } = parsed;
@@ -118,7 +118,7 @@ export async function main(argv, io) {
 
   const name = { connect: "plug", whoami: "doctor" }[command] || command;
   if (!COMMAND_FLAGS[name]) {
-    io.stderr.write(`Unknown command: ${command}\nRun "${RUN} help" to see the commands.\n`);
+    io.stderr.write(`Unknown command: ${redact(command)}\nRun "${RUN} help" to see the commands.\n`);
     return 1;
   }
   const wrong = Object.keys(opts).find((flag) => !COMMAND_FLAGS[name].includes(flag));
@@ -133,7 +133,7 @@ export async function main(argv, io) {
   }
   const maxArgs = name === "plug" ? 1 : 0;
   if (rest.length > maxArgs) {
-    io.stderr.write(`Too many arguments for ${command}: ${rest.slice(maxArgs).join(" ")}\n`);
+    io.stderr.write(`Too many arguments for ${command}: ${redact(rest.slice(maxArgs).join(" "))}\n`);
     return 1;
   }
   if (opts.print && opts.yes) {

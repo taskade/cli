@@ -90,6 +90,40 @@ test("plug claude-desktop --print gives the 3 steps and copies nothing", async (
   assert.doesNotMatch(r.stdout, /Copied/);
 });
 
+test("plug cursor never shows the token of an old entry of the local package", async (t) => {
+  const box = sandbox(t);
+  const old = { command: "npx", args: ["-y", "@taskade/mcp-server"], env: { TASKADE_API_KEY: TOKEN } };
+  writeJson(cursorFile(box), { mcpServers: { taskade: old } });
+  const original = readFileSync(cursorFile(box), "utf8");
+  const printed = await runCli(box, ["plug", "cursor", "--print"]);
+  assert.equal(printed.code, 0);
+  assert.match(printed.stdout, /"TASKADE_API_KEY": "tskdp_…"/);
+  noTokenIn(printed);
+  const applied = await runCli(box, ["plug", "cursor", "--yes"]);
+  assert.equal(applied.code, 0);
+  noTokenIn(applied);
+  assert.deepEqual(JSON.parse(readFileSync(cursorFile(box), "utf8")).mcpServers.taskade, { url: SERVER });
+  const [backup] = backups(cursorFile(box));
+  assert.equal(readFileSync(join(box.home, ".cursor", backup), "utf8"), original, "the backup keeps the real token");
+});
+
+test("cursor: the diff masks a token that the file holds with a JSON escape", async (t) => {
+  const box = sandbox(t);
+  // An escape in the first letter, in the underscore, after the prefix, and in the middle of the token.
+  for (const [plain, escape] of [["t", "\\u0074"], ["_", "\\u005F"], ["_s", "_\\u0073"], ["value", "v\\u0061lue"]]) {
+    const escaped = TOKEN.replace(plain, escape);
+    const text = `{\n  "mcpServers": {\n    "other": { "url": "https://ex\\u0061mple.com/mcp" },\n    "taskade": { "env": { "TASKADE_API_KEY": "${escaped}" } }\n  }\n}\n`;
+    writeJson(cursorFile(box), null, text);
+    const r = await runCli(box, ["plug", "cursor", "--yes"]);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /^-.*"TASKADE_API_KEY": "tskdp_…"/m);
+    assert.ok(!r.stdout.includes("0123456789"), "the diff must not hold the end of the token");
+    assert.ok(r.stdout.includes("https://ex\\u0061mple.com/mcp"), "a line with no token keeps its escapes");
+    const copies = backups(cursorFile(box)).map((name) => readFileSync(join(box.home, ".cursor", name), "utf8"));
+    assert.ok(copies.includes(text), "the backup keeps the real bytes");
+  }
+});
+
 test("on a pipe with no flag, plug only prints", async (t) => {
   const box = sandbox(t);
   fakeCommand(box, "claude");

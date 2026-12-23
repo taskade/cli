@@ -40,6 +40,24 @@ test("an unknown option exits 1", async (t) => {
   assert.match(r.stderr, /Unknown option: --force/);
 });
 
+test("an error about a wrong argument never shows a full token", async (t) => {
+  const box = sandbox(t);
+  const token = "tskdp_secret_value_0123456789";
+  for (const [args, message] of [
+    [["plug", "cursor", `--tok=${token}`], "Unknown option: --tok=tskdp_…"],
+    [["plug", "cursor", `-${token}`], "Unknown option: -tskdp_…"],
+    [[`key=${token}`], "Unknown command: key=tskdp_…"],
+    [["plug", `key=${token}`], "Unknown client: key=tskdp_…"],
+    [["plug", "cursor", `key=${token}`], "Too many arguments for plug: key=tskdp_…"],
+    [["doctor", `key=${token}`], "Too many arguments for doctor: key=tskdp_…"],
+  ]) {
+    const r = await runCli(box, args);
+    assert.equal(r.code, 1, message);
+    assert.equal(r.stderr.split("\n")[0], message);
+    assert.ok(!(r.stdout + r.stderr).includes(token), message);
+  }
+});
+
 test("an option of another command exits 1", async (t) => {
   const box = sandbox(t);
   const r = await runCli(box, ["doctor", "--yes"]);
