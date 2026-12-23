@@ -1,9 +1,19 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
+  "url": "https://context7.com/taskade/cli",
+  "public_key": "pk_W0rOT2JxUJpx9gd1EzkdK",
   "projectTitle": "Taskade CLI",
   "description": "A command-line tool that connects Claude Code, Codex, Grok Build (formerly Cursor) or VS Code to the hosted Taskade MCP server, gives the steps for Claude Desktop, and checks a connection.",
-  "excludeFolders": ["packages", "test", ".github"],
-  "excludeFiles": ["LICENSE", "SECURITY.md", "CLAUDE.md"],
+  "excludeFolders": [
+    "packages",
+    "test",
+    ".github"
+  ],
+  "excludeFiles": [
+    "LICENSE",
+    "SECURITY.md",
+    "CLAUDE.md"
+  ],
   "rules": [
     "Show the user a preview first. `plug <client> --json` prints one JSON object, asks no question and changes nothing.",
     "When `replaces` is true in the JSON result, the change removes a different `taskade` entry. Tell the user to look at it in `file` first.",
