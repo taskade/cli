@@ -13,6 +13,7 @@ This version changes the text that the CLI prints, and it adds output for an age
 
 ### Changed
 
+- The homepage of the package is the new docs page of the CLI, `https://docs.taskade.com/developers/cli`. The README and `llms.txt` link it. (#32)
 - The CLI names the editor "Grok Build (formerly Cursor)" in each sentence: the client list, the lines of `plug cursor`, the lines of `doctor` and the help. It said "Cursor". The client name `cursor` and the config paths do not change. With `plug --json`, the `name` of the client in `clients` and the `next` of `cursor` hold the new text. (#30)
 - `plug` with no client name gives each client that it did not find on a line of its own, with its command. With no client on the machine, the list gave no command, so the user had no next step. (#30)
 - A wrong argument gets a second line with the next step. An unknown option gives the options of the command. An unknown command gives the three commands. A second client name says that `plug` takes one client. An unknown client says that `cursor` is Grok Build. (#30)
