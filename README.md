@@ -28,8 +28,17 @@ Set up Taskade for me. Read and follow https://www.taskade.com/SKILL.md
 - The Taskade MCP server and plugin: [taskade/mcp](https://github.com/taskade/mcp)
 - The hosted server guide: [Hosted Taskade MCP](https://www.taskade.com/docs/mcp/hosted-mcp)
 - The Taskade documentation: [docs.taskade.com](https://docs.taskade.com) (open source at [taskade/docs](https://github.com/taskade/docs))
+- The rules for an AI agent that runs this CLI: [AGENTS.md](https://github.com/taskade/cli/blob/main/AGENTS.md)
 
 The hosted server is `https://www.taskade.com/mcp`. It works on every Taskade plan, Free included. Clients sign in with your Taskade account in the browser (OAuth), so you need no token.
+
+### Try this first
+
+After you connect, paste this prompt into your agent:
+
+```text
+Show me what is in my Taskade workspace and what you can do for me.
+```
 
 ## Connect a client: `plug`
 
@@ -142,6 +151,8 @@ An unknown command prints a short message and exits 1.
 Node.js 18 or later. The CLI has no dependencies.
 
 ## For maintainers
+
+The design rules and the steps to add a client are in [AGENTS.md](AGENTS.md#work-on-this-repository).
 
 Run the tests with `npm test`. The tests use a temporary HOME and PATH, fake client commands, and a fake MCP server on `127.0.0.1`. They never touch the config of your machine.
 
