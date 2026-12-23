@@ -575,6 +575,10 @@ test("doctor sees the Taskade server of a Codex plugin", async (t) => {
     "no enabled key": { config: TABLE },
     "a policy that keeps the server on": { config: `${TABLE}enabled = true\n\n${POLICY}enabled = true\n` },
     "an array of tables after it": { config: `${TABLE}\n[[skills.config]]\nenabled = false\n` },
+    "a table inside one line": { config: `plugins = { "${PLUGIN}" = { version = 1.5, enabled = true } }\n` },
+    "a list and a string of many lines before it": { config: `notify = [\n  ["a"], # [note]\n  { b = 1 },\n]\ntext = """\n[note]\n"""\n${TABLE}` },
+    "an escape in the name": { config: '[plugins."taskade\\u0040taskade-skills"]\n' },
+    "a comment and a string that look like a switch": { config: `${TABLE}# enabled = false\nnote = "enabled = false # {"\n` },
     "a byte order mark": { config: `\uFEFF${TABLE}` },
     "Windows line ends and a comment": { config: `${TABLE}enabled = true # on\n`.replaceAll("\n", "\r\n") },
     "the other Taskade plugin": { id: "taskade@taskade" },
@@ -599,8 +603,13 @@ test("doctor names no Codex plugin that is off, not installed, or for another se
     "its server is off": () => codexPlugin(box, { url: server.url, config: `${TABLE}enabled = true\n\n${POLICY}enabled = false\n` }),
     "all plugins are off": () => codexPlugin(box, { url: server.url, config: `${TABLE}\n[features]\nplugins = false\n` }),
     "all plugins are off, with a dotted key": () => codexPlugin(box, { url: server.url, config: `features.plugins = false\n${TABLE}` }),
+    "all plugins are off, with a table inside one line": () => codexPlugin(box, { url: server.url, config: `features = { plugins = false }\n${TABLE}` }),
+    "its server is off, with a table inside one line": () =>
+      codexPlugin(box, { url: server.url, config: `${TABLE}mcp_servers = { other = { enabled = true }, taskade = { enabled = false } }\n` }),
     "all plugins are off, after a string of many lines": () =>
       codexPlugin(box, { url: server.url, config: `instructions = """\n[note]\n"""\nfeatures.plugins = false\n${TABLE}` }),
+    "all plugins are off, after a list of many lines": () =>
+      codexPlugin(box, { url: server.url, config: `notify = [\n  ["a"], # [note]\n  { b = 1 },\n]\nfeatures.plugins = false\n${TABLE}` }),
     "another server URL": () => codexPlugin(box, { url: "https://example.com/mcp" }),
     "on, but not installed": () => rmSync(join(dirname(codexPlugin(box, { url: server.url }).config), "plugins"), { recursive: true }),
   })) {
@@ -625,6 +634,22 @@ test("doctor names the first of two Codex plugins that use one server name", asy
     codexPlugin(box, { url: server.url, config });
     assert.deepEqual(await clientLines(box, server, "Codex"), plugin ? [pluginLine("Codex", server, "user", plugin)] : NOT_FOUND.Codex, config);
   }
+});
+
+test("doctor finds the plugin that holds a server name for the user and for the project", async (t) => {
+  const box = sandbox(t);
+  const server = await fakeMcpServer(t);
+  fakeCommand(box, "codex");
+  const { root } = gitFolders(box);
+  const first = '[plugins."taskade@taskade"]\n';
+  mkdirSync(join(root, ".codex"));
+  // For the user, the first plugin holds the name and its server is off. Only this project turns the first plugin off.
+  writeFileSync(join(root, ".codex", "config.toml"), `${first}enabled = false\n`);
+  const config = `${TABLE}\n${first}\n[plugins."taskade@taskade".mcp_servers.taskade]\nenabled = false\n\n[projects.'${root}']\ntrust_level = "trusted"\n`;
+  codexPlugin(box, { url: server.url, id: "taskade@taskade", config });
+  codexPlugin(box, { url: server.url, config });
+  await checkPlugin({ ...box, cwd: root }, server, "Codex", "project");
+  await checkPlugin({ ...box, cwd: box.home }, server, "Codex", null, "another folder");
 });
 
 test("doctor follows the project file of a trusted Codex project with brackets in its name", async (t) => {
@@ -692,6 +717,8 @@ test("doctor follows the project files of Codex, and only when the user trusts t
     [on + trust(root) + trust(worktree, "untrusted"), [[worktree, off]], ["user", "user", "user"]],
     [on + trust(root), [[root, `${POLICY}enabled = false\n`]], [null, null, "user"]],
     [trust(root), [[root, on]], ["project", "project", null]],
+    // The table of the project changes one key and keeps the others.
+    [`${on}\n${POLICY}enabled = false\n${trust(root)}`, [[root, `plugins = { "${PLUGIN}" = { enabled = true } }\n`]], [null, null, null]],
     // An entry of the project with the same name hides the server of the plugin.
     [on + trust(root), [[root, entry("taskade")]], [null, null, "user"]],
     [on + trust(root), [[root, entry("other")]], ["user", "user", "user"]],

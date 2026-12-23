@@ -655,6 +655,12 @@ test("codex adds an entry when the plugin does not give the server, or only in t
     // Another plugin holds the server name, and its server is off.
     [`${table}\n[plugins."taskade@taskade"]\n\n[plugins."taskade@taskade".mcp_servers.taskade]\nenabled = false\n`, ""],
     [trust, table],
+    // The same state, but this project turns the other plugin off, so the server works in this project only.
+    [
+      `${table}\n[plugins."taskade@taskade"]\n\n[plugins."taskade@taskade".mcp_servers.taskade]\nenabled = false\n${trust}`,
+      '[plugins."taskade@taskade"]\nenabled = false\n',
+    ],
+    [`features = { plugins = false }\n${table}`, ""],
     [table + trust, '[mcp_servers.taskade]\nurl = "https://old.example.com/mcp"\n'],
   ]) {
     codexPlugin(box, { url: SERVER, id: "taskade@taskade", config });

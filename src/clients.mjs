@@ -233,24 +233,69 @@ function claudePlugins(io) {
   return plugins;
 }
 
+/** A TOML table is an object with no prototype, so that a file can use each name as a key. */
+function isTable(value) {
+  return typeof value === "object" && value !== null;
+}
+
 /**
  * Add the values of a config.toml to `config`, so that a later file overrides an earlier one.
- * Reads only the tables and the `key = value` lines with a string, `true` or `false`.
+ * It reads the tables, also the ones inside one line, and the strings, `true` and `false`. Each other value is null.
  */
 function addToml(config, file) {
-  const keys = (path) => [...path.matchAll(/"([^"]*)"|'([^']*)'|([\w-]+)/g)].map((m) => m[1]?.replaceAll("\\\\", "\\") ?? m[2] ?? m[3]);
-  // An object with no prototype, so that a file can use each name as a key.
-  const open = (from, path) => path.reduce((table, key) => (table[key] = typeof table[key] === "object" ? table[key] : Object.create(null)), from);
-  let table = config;
-  // A string of many lines can hold a line that looks like a table.
-  for (const line of readText(file).replace(/"""[\s\S]*?"""|'''[\s\S]*?'''/g, '""').split(/\r?\n/)) {
-    const [, header, key, value] = /^\s*(?:\[((?:"[^"]*"|'[^']*'|[^[\]"'])+)\]|([^=[\]#]+?)\s*=\s*(true|false|"[^"]*"|'[^']*')\s*(?:#.*)?$)/.exec(line) || [];
-    if (header) table = open(config, keys(header));
-    else if (/^\s*\[/.test(line)) table = Object.create(null);
-    else if (key) {
-      const path = keys(key);
-      open(table, path.slice(0, -1))[path.at(-1)] = /^["']/.test(value) ? value.slice(1, -1) : value === "true";
+  // A string, a comment, the end of a line, a mark, or a word.
+  const tokens = readText(file).match(/"""[^]*?"""|'''[^]*?'''|"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|#[^\n]*|\n|[[\]{},=.]|[^\s[\]{},=.#"']+/g) || [];
+  let i = 0;
+  const skipSpace = () => {
+    while (tokens[i] === "\n" || tokens[i]?.startsWith("#")) i++;
+  };
+  const string = (token = "") => {
+    if (!token.startsWith('"')) return token.replace(/^'(.*)'$/, "$1");
+    try {
+      return JSON.parse(token);
+    } catch {
+      return token.slice(1, -1);
     }
+  };
+  const readKey = () => {
+    const path = [string(tokens[i++])];
+    while (tokens[i] === ".") path.push(string(tokens[(i += 2) - 1]));
+    return path;
+  };
+  const open = (table, path) => path.reduce((at, key) => (at[key] = isTable(at[key]) ? at[key] : Object.create(null)), table);
+  const put = (table, path, value) => {
+    if (isTable(value)) {
+      const inner = open(table, path);
+      for (const [key, item] of Object.entries(value)) put(inner, [key], item);
+    } else {
+      open(table, path.slice(0, -1))[path.at(-1)] = value;
+    }
+  };
+  const readPair = (table) => {
+    const path = readKey();
+    if (tokens[i] !== "=") return;
+    i++;
+    put(table, path, readValue());
+  };
+  const readValue = () => {
+    const token = tokens[i++];
+    if (token === "true" || token === "false") return token === "true";
+    if (token !== "{" && token !== "[") return /^["']/.test(token) ? string(token) : null;
+    const table = Object.create(null);
+    for (skipSpace(); i < tokens.length && tokens[i] !== "}" && tokens[i] !== "]"; skipSpace()) {
+      if (tokens[i] === ",") i++;
+      else if (token === "{") readPair(table);
+      else readValue();
+    }
+    i++;
+    return token === "{" ? table : null;
+  };
+  let table = config;
+  for (skipSpace(); i < tokens.length; skipSpace()) {
+    if (tokens[i] !== "[") readPair(table);
+    else if (tokens[++i] === "[") table = Object.create(null); // An array of tables.
+    else table = open(config, readKey());
+    while (i < tokens.length && tokens[i] !== "\n") i++;
   }
   return config;
 }
@@ -297,33 +342,32 @@ function codexPlugins(io) {
   const { folders, main } = checkout(io.cwd);
   // On Windows, Codex writes the folder of a project in lower case.
   const key = (folder) => (io.platform === "win32" ? folder.toLowerCase() : folder);
-  const trust = new Map(Object.entries(user.projects || {}).map(([folder, project]) => [key(folder), project.trust_level]));
+  const trust = new Map(Object.entries(user.projects || {}).map(([folder, project]) => [key(folder), project?.trust_level]));
   const trusted = (folder) => [folder, folders[0], main].map((f) => trust.get(key(f))).find(Boolean) === "trusted";
   for (const folder of folders.filter(trusted)) addToml(here, join(folder, ".codex", "config.toml"));
   // A plugin in the config is on until a key turns off the plugin, one of its servers, or all plugins.
   const isOn = (config, id, server) => {
     const plugin = config.plugins?.[id];
-    return Boolean(plugin) && config.features?.plugins !== false && plugin.enabled !== false && plugin.mcp_servers?.[server]?.enabled !== false;
+    return isTable(plugin) && config.features?.plugins !== false && plugin.enabled !== false && plugin.mcp_servers?.[server]?.enabled !== false;
   };
-  const plugins = [];
-  const owners = new Map();
-  for (const id of Object.keys(here.plugins || {}).sort()) {
+  const plugins = Object.keys(here.plugins || {}).sort().flatMap((id) => {
     const [name, marketplace] = id.split("@");
     const root = marketplace && codexPluginRoot(join(dirname(file), "plugins", "cache", marketplace, name));
-    if (!root) continue;
+    if (!root) return [];
     // Codex reads mcp.json of a plugin in the Agent Plugins format, and .mcp.json of each other plugin.
     const schema = readConfig(join(root, "plugin.json")).data?.$schema;
     const servers = join(root, /^https:\/\/agent-plugins\.org\/schemas\//.test(schema) ? "mcp.json" : ".mcp.json");
-    // Two plugins can use one server name. The first plugin that is on holds it, also when its own server is off.
-    if (isOn(here, id)) for (const server of Object.keys(serversOf(servers))) if (!owners.has(server)) owners.set(server, id);
-    const scope = (server) => {
-      // An entry with the same name hides the server of the plugin.
-      if (here.mcp_servers?.[server] || owners.get(server) !== id || !isOn(here, id, server)) return null;
-      return isOn(user, id, server) ? "user" : "project";
-    };
-    plugins.push({ plugin: id, file: servers, scope });
-  }
-  return plugins;
+    return [{ id, file: servers, names: Object.keys(serversOf(servers)) }];
+  });
+  // Two plugins can use one server name. The first plugin that is on holds it, also when its own server is off.
+  // An entry with this name hides the servers of all plugins.
+  const gives = (config, id, server) =>
+    !config.mcp_servers?.[server] && isOn(config, id, server) && plugins.find((p) => isOn(config, p.id) && p.names.includes(server))?.id === id;
+  return plugins.map(({ id, file }) => ({
+    plugin: id,
+    file,
+    scope: (server) => (!gives(here, id, server) ? null : gives(user, id, server) ? "user" : "project"),
+  }));
 }
 
 /**
