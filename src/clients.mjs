@@ -185,9 +185,10 @@ export function sameUrl(a, b) {
   return typeof a === "string" && typeof b === "string" && a.replace(/\/$/, "") === b.replace(/\/$/, "");
 }
 
-/** The servers in the server file of a plugin, by name. */
+/** The servers in the server file of a plugin, by name. A .mcp.json file can hold them with no "mcpServers" key. */
 function serversOf(file) {
-  return readConfig(file, "mcpServers").data?.mcpServers || {};
+  const data = readConfig(file).data || {};
+  return data.mcpServers ?? (file.endsWith(".mcp.json") ? data : {});
 }
 
 /**
@@ -227,7 +228,8 @@ function claudePlugins(io) {
     if (!install) continue;
     // "user" means all projects: the install has no projectPath, and the user file turns the plugin on.
     const label = install.projectPath ? install.scope || "project" : settings.find((s) => s.plugins[id] === true).label;
-    const scope = (server) => (off.includes(`plugin:${id.split("@")[0]}:${server}`) ? null : label);
+    const name = readConfig(join(install.installPath, ".claude-plugin", "plugin.json")).data?.name || id.split("@")[0];
+    const scope = (server) => (off.includes(`plugin:${name}:${server}`) ? null : label);
     plugins.push({ plugin: id, file: join(install.installPath, ".mcp.json"), scope });
   }
   return plugins;
@@ -373,6 +375,7 @@ function codexPlugins(io) {
 /**
  * The servers at `url` that a plugin gives to Claude Code or Codex in this folder. Read only.
  * It compares the URL and not the plugin id, because more than one plugin holds the Taskade server.
+ * It reads the server file of a plugin, and no server inside its manifest. The Taskade plugins have none there.
  * Returns a list of { plugin, label, entry }. With the label "user", the server is on for all projects.
  */
 export function pluginServers(io, clientId, url) {

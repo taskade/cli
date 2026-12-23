@@ -530,7 +530,7 @@ test("doctor names no server of a Claude Code plugin that the user turned off fo
   const server = await fakeMcpServer(t);
   fakeCommand(box, "claude");
   const { root, sub, worktree } = gitFolders(box);
-  claudePlugin(box, { url: server.url });
+  const files = claudePlugin(box, { url: server.url });
   const turnOff = (folder, name) =>
     writeFileSync(join(box.home, ".claude.json"), JSON.stringify({ projects: { [folder.replaceAll("\\", "/")]: { disabledMcpServers: [name] } } }));
   turnOff(root, "plugin:taskade:taskade");
@@ -538,6 +538,33 @@ test("doctor names no server of a Claude Code plugin that the user turned off fo
   await checkPlugin({ ...box, cwd: box.home }, server, "Claude Code", "user", "another project");
   turnOff(root, "taskade");
   await checkPlugin({ ...box, cwd: root }, server, "Claude Code", "user", "another server");
+  // Claude Code takes the name of the plugin from its manifest.
+  const manifest = join(dirname(files.servers), ".claude-plugin");
+  mkdirSync(manifest);
+  writeFileSync(join(manifest, "plugin.json"), '{ "name": "renamed" }');
+  turnOff(root, "plugin:renamed:taskade");
+  await checkPlugin({ ...box, cwd: root }, server, "Claude Code", null, "the name in the manifest");
+  turnOff(root, "plugin:taskade:taskade");
+  await checkPlugin({ ...box, cwd: root }, server, "Claude Code", "user", "the name in the id");
+});
+
+test("doctor reads the server file of a plugin with no mcpServers key where the client reads it", async (t) => {
+  const server = await fakeMcpServer(t);
+  for (const [name, command, writePlugin, scope] of [
+    ["Claude Code", "claude", (box) => claudePlugin(box, { url: server.url }), "user"],
+    ["Codex", "codex", (box) => codexPlugin(box, { url: server.url, agentPlugin: false }), "user"],
+    // The file of the Agent Plugins format needs the key.
+    ["Codex", "codex", (box) => codexPlugin(box, { url: server.url }), null],
+  ]) {
+    const box = sandbox(t);
+    fakeCommand(box, command);
+    const { servers } = writePlugin(box);
+    writeFileSync(servers, JSON.stringify(JSON.parse(readFileSync(servers, "utf8")).mcpServers));
+    await checkPlugin(box, server, name, scope);
+    // An empty table is a table: the client loads no server.
+    writeFileSync(servers, JSON.stringify({ mcpServers: {}, taskade: { type: "http", url: server.url } }));
+    await checkPlugin(box, server, name, null, "an empty mcpServers key");
+  }
 });
 
 test("doctor finds the plugins of a client in a folder that a variable moved", async (t) => {
