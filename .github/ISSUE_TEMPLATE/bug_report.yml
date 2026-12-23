@@ -1,0 +1,65 @@
+name: Bug report
+description: A command of the CLI fails, gives a wrong result, or does not connect a client
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Do not paste a token, an API key or a password in any field.
+
+        For a security problem, do not open an issue. Read the [security policy](https://github.com/taskade/cli/security/policy).
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      description: The full command that you ran.
+      placeholder: npx @taskade/cli plug cursor
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Write what you expected and what occurred. Copy the exact error text.
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: Client
+      description: For example Claude Code or VS Code, with the version. If the problem is not about a client, write "none".
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: For example macOS, Windows 11 or Ubuntu 24.04, with the version. If you use WSL, say so.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions of Node.js and the CLI
+      description: The output of `node --version` and of `npx @taskade/cli --version`.
+      placeholder: v22.12.0 and 0.3.0
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of npx @taskade/cli doctor --json
+      description: |
+        Run the command and paste the full output. It changes nothing on your machine. If it does not start, paste the error.
+
+        **The output must hold no token.** The CLI masks Taskade tokens. It does not mask other keys. Read the output once more before you post.
+      render: json
+    validations:
+      required: true
+  - type: checkboxes
+    id: no-token
+    attributes:
+      label: Before you post
+      options:
+        - label: I read each field once more. No field holds a token, an API key or a password.
+          required: true

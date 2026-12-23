@@ -2,7 +2,7 @@
 
 ## Report a vulnerability
 
-Send an email to security@taskade.com. Do not open a public issue for a vulnerability.
+Send an email to support@taskade.com. Do not open a public issue for a vulnerability.
 
 Include:
 
