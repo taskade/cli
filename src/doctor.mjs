@@ -144,14 +144,18 @@ function request(target, version, { headers, ...init }) {
   });
 }
 
+/** Get a JSON object. The JSON value null, a list, a text or a number is an error. */
 async function getJson(target, version) {
   const res = await request(target, version, { headers: { Accept: "application/json" } });
   if (!res.ok) throw new Error(`${target} answered ${res.status}`);
+  let data;
   try {
-    return await res.json();
+    data = await res.json();
   } catch {
     throw new Error(`${target} did not return JSON`);
   }
+  if (data === null || typeof data !== "object" || Array.isArray(data)) throw new Error(`${target} did not return a JSON object`);
+  return data;
 }
 
 function initializeBody(version) {
@@ -250,7 +254,8 @@ async function checkServer(url, add, io) {
     return;
   }
   const missing = ["issuer", "authorization_endpoint", "token_endpoint"].filter((k) => typeof meta[k] !== "string");
-  if (!(meta.code_challenge_methods_supported || []).includes("S256")) missing.push("code_challenge_methods_supported with S256");
+  const methods = meta.code_challenge_methods_supported;
+  if (!Array.isArray(methods) || !methods.includes("S256")) missing.push("code_challenge_methods_supported with S256");
   if (!meta.registration_endpoint && meta.client_id_metadata_document_supported !== true) missing.push("registration_endpoint");
   if (missing.length) {
     add("server", "fail", `The authorization server metadata at ${metaUrl} lacks: ${missing.join(", ")}.`);
@@ -389,7 +394,8 @@ async function checkToken(url, token, add, version) {
       .catch(() => {});
   }
   if (!list) return undefined;
-  const names = (list.result?.tools || []).map((t) => t?.name).filter((n) => typeof n === "string");
+  const tools = list.result?.tools;
+  const names = (Array.isArray(tools) ? tools : []).map((t) => t?.name).filter((n) => typeof n === "string");
   if (names.length === 0) {
     add(
       "token",

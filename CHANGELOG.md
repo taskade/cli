@@ -32,6 +32,7 @@ This version changes the text that the CLI prints, and it adds output for an age
 - For a config file that `JSON.parse` refuses, `plug` and `doctor` say that the CLI reads only JSON with no comment and no trailing comma. `doctor` said "The client cannot read it either." That is false for a client that reads a file with comments. (#30)
 - The token warning of `plug vscode --token` says "Anyone who can read the profile". It said "the file" for the user profile. (#30)
 - `plug --token` with no `TASKADE_TOKEN` says to set the variable and to run the command again. It gave only the page that creates a token. (#30)
+- `doctor` gives a `fail` line when a server sends the sign-in metadata, `code_challenge_methods_supported` or the tool list in another JSON shape. It ended with a `TypeError`, and `doctor --json` printed no object. (#29)
 
 ## 0.3.2
 
