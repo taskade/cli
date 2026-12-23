@@ -25,6 +25,10 @@
     "The CLI cannot add the server to Claude Desktop. Give the user the `link` from the JSON result. If it does not open the form, give the `steps`.",
     "When the Taskade plugin is installed in a client for all projects, the client has the server already, and `plug` is not necessary. For Claude Code and Codex, `plug` then gives `already_connected`.",
     "When a connection fails, use `doctor --json`. It checks the server, reads the client config files and changes nothing.",
+    "In the result of `doctor --json`, each check of a client has `client`. When the check has `preview`, run that `plug` command: it shows the change as one JSON object and changes nothing.",
+    "`ok: true` from `doctor --json` means that no check failed. It does not mean that the user signed in. A check with `signIn` of `unknown` has a right entry, and only the client knows the sign-in.",
+    "Run `help --json` for the commands, the options, the clients, each `action` and the exit codes as one JSON object. Do not invent a command or an option.",
+    "The CLI has no command that removes a server. `remove` in the result of `applied`, and `remove` of each client in `help --json`, tell how to remove it.",
     "The CLI has no command for tasks or projects. After the connection, the client works with Taskade through the MCP server https://www.taskade.com/mcp."
   ]
 }

@@ -1411,3 +1411,95 @@ test("--token with no TASKADE_TOKEN gives the three steps", async (t) => {
       "Then set TASKADE_TOKEN to it, and run the command again.\n",
   );
 });
+
+// --json: the keys for an agent that works alone
+
+test("--json --yes: remove tells how to remove the server from the scope of the change", async (t) => {
+  for (const [args, command, remove] of [
+    [["claude-code"], "claude", "Run: claude mcp remove --scope user taskade"],
+    [["claude-code", "--project"], "claude", "Run: claude mcp remove --scope project taskade"],
+    [["codex"], "codex", "Run: codex mcp remove taskade"],
+    [["cursor"], null, "Delete the taskade entry from ~/.cursor/mcp.json."],
+    [["cursor", "--project"], null, "Delete the taskade entry from .cursor/mcp.json in the project folder."],
+    [["vscode"], "code", "Run MCP: Open User Configuration, then delete the taskade entry."],
+    [["vscode", "--project"], "code", "Delete the taskade entry from .vscode/mcp.json in the project folder."],
+  ]) {
+    const box = sandbox(t);
+    if (command) fakeCommand(box, command);
+    const preview = await plugJson(box, args);
+    assert.equal(preview.action, "preview");
+    assert.equal(preview.remove, undefined, "a preview added nothing, so it has nothing to remove");
+    const result = await plugJson(box, [...args, "--yes"]);
+    assert.equal(result.action, "applied", args.join(" "));
+    assert.equal(result.remove, remove);
+    // The CLI only tells the step. It runs no removal.
+    if (command) assert.ok(!calls(box, command).some((call) => call.args.includes("remove")), args.join(" "));
+  }
+});
+
+test("--json: only applied has remove", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "codex");
+  writeJson(cursorFile(box), { mcpServers: { taskade: { url: SERVER } } });
+  for (const [args, action, env] of [
+    [[], "listed"],
+    [["cursor"], "already_connected"],
+    [["claude-code"], "command_missing"],
+    [["claude-desktop", "--yes"], "manual"],
+    [["codex", "--yes"], "failed", { FAKE_CODEX_EXIT: "1" }],
+  ]) {
+    const result = await plugJson(box, args, env);
+    assert.equal(result.action, action);
+    assert.equal(result.remove, undefined, action);
+  }
+});
+
+test("--json: already_connected has a next step with --token too", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "claude");
+  fakeCommand(box, "codex");
+  fakeCommand(box, "code");
+  const headers = { Authorization: `Bearer ${TOKEN}` };
+  writeJson(join(box.home, ".claude.json"), { mcpServers: { taskade: { type: "http", url: SERVER, headers } } });
+  writeJson(cursorFile(box), { mcpServers: { taskade: { url: SERVER, headers } } });
+  writeJson(join(box.cwd, ".vscode", "mcp.json"), { servers: { taskade: { type: "http", url: SERVER, headers } } });
+  writeJson(join(box.home, ".codex", "config.toml"), null, `[mcp_servers.taskade]\nurl = "${SERVER}"\nbearer_token_env_var = "TASKADE_TOKEN"\n`);
+  for (const [args, next] of [
+    [["claude-code"], "Claude Code sends your token, so no sign-in is needed."],
+    [["codex"], "Set TASKADE_TOKEN in the environment where Codex runs."],
+    [["cursor"], "Open the settings of Grok Build (formerly Cursor), then MCP. The editor sends your token, so no sign-in is needed."],
+    [["vscode", "--project"], "Open .vscode/mcp.json in VS Code. Click Start above taskade. VS Code sends your token."],
+  ]) {
+    for (const yes of [[], ["--yes"]]) {
+      const result = await plugJson(box, [...args, "--token", ...yes], { TASKADE_TOKEN: TOKEN });
+      assert.equal(result.action, "already_connected", args.join(" "));
+      assert.equal(result.changed, false);
+      assert.equal(result.next, next);
+    }
+    // The text output of this state did not change: it has no line about a next step.
+    const text = await runCli(box, ["plug", ...args, "--token"], { TASKADE_TOKEN: TOKEN });
+    assert.ok(text.stdout.trimEnd().endsWith("Already connected. Nothing changed.") || args[0] === "codex", text.stdout);
+  }
+  for (const name of ["claude", "codex", "code"]) assert.deepEqual(calls(box, name), []);
+});
+
+test("--json: a failure that an agent can repair has a next step, and the text output has none", async (t) => {
+  const box = sandbox(t);
+  const ask = "Ask the user to create a token at https://www.taskade.com/settings/api and to set TASKADE_TOKEN. Then run the same command again.";
+  for (const [args, env, next] of [
+    [["notepad"], {}, "To list the clients, run: npx -y @taskade/cli plug --json"],
+    [["cursor", "--token"], {}, ask],
+    [["codex", "--token", "--yes"], { TASKADE_TOKEN: "  " }, ask],
+    [["cursor", "--token"], { TASKADE_TOKEN: "tskdp_one two" }, "Ask the user to set TASKADE_TOKEN to the token only. Then run the same command again."],
+  ]) {
+    const result = await plugJson(box, args, env);
+    assert.equal(result.action, "failed", args.join(" "));
+    assert.equal(result.changed, false);
+    assert.equal(result.next, next);
+    const text = await runCli(box, ["plug", ...args], env);
+    assert.equal(text.code, 1);
+    assert.equal(text.stdout, "");
+    assert.ok(!text.stderr.includes("Ask the user") && !text.stderr.includes("To list the clients"), text.stderr);
+  }
+  assert.throws(() => statSync(cursorFile(box)));
+});

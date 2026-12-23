@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { claudePlugin, fakeCommand, fakeMcpServer, runCli, runInTerminal, sandbox } from "./helpers.mjs";
+import { calls, claudePlugin, fakeCommand, fakeMcpServer, runCli, runInTerminal, sandbox } from "./helpers.mjs";
 
 const HOSTED = "https://www.taskade.com/mcp";
 const NO_WWW = "https://taskade.com/mcp";
@@ -71,7 +71,8 @@ test("doctor fails for an entry with another address, and gives both addresses a
     const message = `${start}${shown} and not at ${url}.`;
     const next = "npx @taskade/cli plug cursor";
     const json = await runCli(box, DOCTOR, { TASKADE_MCP_URL: url });
-    assert.deepEqual(entryChecks(json), [{ group: "clients", status: "fail", message, next }]);
+    const preview = "npx -y @taskade/cli plug cursor --json";
+    assert.deepEqual(entryChecks(json), [{ group: "clients", status: "fail", message, next, client: "cursor", preview }]);
     const text = await runCli(box, ["doctor"], { TASKADE_MCP_URL: url });
     assert.ok(text.stdout.includes(`\nfail  ${message}\n      Next: ${next}\n`), text.stdout);
     assert.doesNotMatch(text.stdout, /Every check passed/);
@@ -154,7 +155,130 @@ test("the next step names the client and the scope, and keeps the kind of access
       writeEntry(box, client, scope, { url: NO_WWW, ...access });
       const checks = entryChecks(await runCli(box, DOCTOR, { TASKADE_MCP_URL: url }));
       assert.deepEqual(checks.map((c) => [c.status, c.next]), [["fail", next]], `${client}, ${scope}`);
+      // The preview is the same plug command for an agent: with -y and --json.
+      // The local scope has none: plug does not write that scope, so the removal in the next step comes first.
+      const preview = scope === "local" ? undefined : `npx -y @taskade/cli ${next.slice(next.indexOf("plug "))} --json`;
+      assert.deepEqual(checks.map((c) => [c.client, c.preview, c.signIn]), [[client, preview, undefined]], `${client}, ${scope}`);
     }
+  }
+});
+
+test("doctor --json names the client of each client check by its id, and gives a preview only where plug can help", async (t) => {
+  const { url } = await fakeMcpServer(t);
+  const clientChecks = async (box) => JSON.parse((await runCli(box, DOCTOR, { TASKADE_MCP_URL: url })).stdout).checks.filter((c) => c.group === "clients");
+  const ids = ["claude-code", "claude-desktop", "cursor", "codex", "vscode"];
+
+  // No client on the machine: each check names its client, and none has a preview.
+  const empty = sandbox(t);
+  const none = await clientChecks(empty);
+  assert.deepEqual(none.map((c) => [c.client, c.status, c.preview]), ids.map((id) => [id, "skip", undefined]));
+
+  // Each client installed with no entry: the preview is the plug command of the client. Claude Desktop has none.
+  const box = sandbox(t);
+  for (const name of ["claude", "codex", "cursor", "code"]) fakeCommand(box, name);
+  mkdirSync(join(box.home, "Library", "Application Support", "Claude"), { recursive: true });
+  mkdirSync(join(box.home, "AppData", "Roaming", "Claude"), { recursive: true });
+  const installed = await clientChecks(box);
+  const desktop = process.platform === "darwin" || process.platform === "win32";
+  assert.deepEqual(
+    installed.map((c) => [c.client, c.status, c.preview]),
+    ids.map((id) => [id, "skip", id === "claude-desktop" ? undefined : `npx -y @taskade/cli plug ${id} --json`]),
+  );
+  if (desktop) assert.match(installed[1].message, /^Claude Desktop: installed\./);
+
+  // A right entry that signs in says that the CLI does not know the sign-in. An entry with a token or a command does not say it.
+  for (const [entry, signIn] of [
+    [{ url: HOSTED }, "unknown"],
+    [{ url: HOSTED, headers: { Authorization: `Bearer ${TOKEN}` } }, undefined],
+    [{ command: "npx", args: ["-y", "@taskade/mcp-server"] }, undefined],
+  ]) {
+    writeEntry(box, "cursor", "user", entry);
+    const [check] = (await clientChecks(box)).filter((c) => c.client === "cursor");
+    assert.deepEqual([check.status, check.signIn], ["ok", signIn], JSON.stringify(entry));
+  }
+  // No other check has the key: it is only for an entry that the CLI found and judged as right.
+  assert.ok(installed.every((c) => c.signIn === undefined) && none.every((c) => c.signIn === undefined));
+
+  // A right entry has no preview. A file that is not valid JSON has none either, because plug refuses that file.
+  writeEntry(box, "cursor", "user", { url: HOSTED });
+  mkdirSync(join(box.cwd, ".vscode"), { recursive: true });
+  writeFileSync(join(box.cwd, ".vscode", "mcp.json"), "{ not json");
+  const mixed = await clientChecks(box);
+  assert.deepEqual(mixed.filter((c) => c.client === "cursor").map((c) => [c.status, c.preview]), [["ok", undefined]]);
+  assert.deepEqual(mixed.filter((c) => c.client === "vscode").map((c) => [c.status, c.preview]), [["fail", undefined], ["skip", "npx -y @taskade/cli plug vscode --json"]]);
+
+  // A user file that is not valid JSON: plug refuses that file, so the offer has no preview. The project file of VS Code
+  // is not the target of the command in the next step, so that offer keeps its preview.
+  writeFileSync(join(box.home, ".cursor", "mcp.json"), "{ not json");
+  const broken = (await clientChecks(box)).filter((c) => c.client === "cursor");
+  assert.deepEqual(broken.map((c) => [c.status, c.next, c.preview]), [
+    ["fail", "Fix the file. The CLI reads only JSON with no comment and no trailing comma.", undefined],
+    ["skip", "npx @taskade/cli plug cursor", undefined],
+  ]);
+  const refused = JSON.parse((await runCli(box, ["plug", "cursor", "--json"])).stdout);
+  assert.deepEqual([refused.action, refused.changed], ["failed", false]);
+  writeEntry(box, "cursor", "user", { url: HOSTED });
+
+  // The checks of the other groups have no client.
+  const all = JSON.parse((await runCli(box, DOCTOR, { TASKADE_MCP_URL: url })).stdout).checks;
+  for (const check of all.filter((c) => c.group !== "clients")) assert.equal(check.client, undefined, check.message);
+  // The text output shows no preview.
+  const text = await runCli(box, ["doctor"], { TASKADE_MCP_URL: url });
+  assert.ok(!text.stdout.includes("--json") && !text.stdout.includes("npx -y"), text.stdout);
+});
+
+test("a wrong entry in the local scope of Claude Code has no preview, because plug alone does not repair it", async (t) => {
+  const { url } = await fakeMcpServer(t);
+  const box = sandbox(t);
+  fakeCommand(box, "claude");
+  const servers = (address) => ({ mcpServers: { taskade: { type: "http", url: address } } });
+  writeFileSync(join(box.home, ".claude.json"), JSON.stringify({ ...servers(HOSTED), projects: { [realpathSync(box.cwd)]: servers(NO_WWW) } }));
+  const checks = JSON.parse((await runCli(box, DOCTOR, { TASKADE_MCP_URL: url })).stdout).checks.filter((c) => c.client === "claude-code");
+  assert.deepEqual(checks.map((c) => [c.status, c.preview, c.signIn]), [["ok", undefined, "unknown"], ["fail", undefined, undefined]]);
+  assert.equal(checks[1].next, "Run claude mcp remove --scope local taskade, then npx @taskade/cli plug claude-code");
+  // The plug command without the removal reads only the user scope, and reports the right entry there.
+  assert.equal(JSON.parse((await runCli(box, ["plug", "claude-code", "--json"])).stdout).action, "already_connected");
+});
+
+test("the sign-in step of a right entry comes from plug in the scope of the entry", async (t) => {
+  const { url } = await fakeMcpServer(t);
+  const box = sandbox(t);
+  fakeCommand(box, "cursor");
+  // The entry is only in the project file. doctor says that it is right, and that the sign-in is unknown.
+  writeEntry(box, "cursor", "project", { url: HOSTED });
+  const [check] = entryChecks(await runCli(box, DOCTOR, { TASKADE_MCP_URL: url }));
+  assert.deepEqual([check.status, check.signIn, check.preview], ["ok", "unknown", undefined]);
+  assert.match(check.message, / \(project, sign-in\) /);
+  // With --project, plug reads the same entry and gives the sign-in step.
+  const inScope = JSON.parse((await runCli(box, ["plug", "cursor", "--project", "--json"])).stdout);
+  assert.equal(inScope.action, "already_connected");
+  assert.equal(inScope.next, "To sign in again: open the settings of Grok Build (formerly Cursor), then MCP. Find taskade and sign in when the editor asks.");
+  // Without --project, plug reads the user scope: it offers a second entry and has no sign-in step. An agent must not apply it.
+  const userScope = JSON.parse((await runCli(box, ["plug", "cursor", "--json"])).stdout);
+  assert.deepEqual([userScope.action, userScope.next, userScope.changed], ["preview", undefined, false]);
+});
+
+test("the preview command of doctor gives a preview object of plug and changes nothing", async (t) => {
+  const { url } = await fakeMcpServer(t);
+  for (const [client, scope, access] of [
+    ["cursor", "user", {}],
+    ["cursor", "project", { headers: { Authorization: `Bearer ${TOKEN}` } }],
+    ["claude-code", "project", {}],
+    ["codex", "user", {}],
+    ["vscode", "project", {}],
+  ]) {
+    const box = sandbox(t);
+    for (const name of ["claude", "codex", "cursor", "code"]) fakeCommand(box, name);
+    writeEntry(box, client, scope, { url: NO_WWW, ...access });
+    const [check] = entryChecks(await runCli(box, DOCTOR, { TASKADE_MCP_URL: url }));
+    const [run, ...args] = check.preview.split(" @taskade/cli ");
+    assert.equal(run, "npx -y");
+    const r = await runCli(box, args.join(" ").split(" "), { TASKADE_TOKEN: TOKEN });
+    const result = JSON.parse(r.stdout);
+    assert.deepEqual([result.client, result.action, result.changed, result.replaces], [client, "preview", false, true], check.preview);
+    // The apply command of that object keeps the scope and the kind of access.
+    assert.equal(result.apply, check.preview.replace(" --json", " --yes --json"));
+    for (const name of ["claude", "codex", "code"]) assert.deepEqual(calls(box, name), []);
   }
 });
 

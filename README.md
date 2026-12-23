@@ -110,6 +110,7 @@ npx -y @taskade/cli plug cursor --yes --json
   },
   "backup": "/home/you/.cursor/mcp.json.bak-20261222T101500Z",
   "next": "Open the settings of Grok Build (formerly Cursor), then MCP. Find taskade and sign in when the editor asks.",
+  "remove": "Delete the taskade entry from ~/.cursor/mcp.json.",
   "firstPrompt": "Show me what is in my Taskade workspace and what you can do for me."
 }
 ```
@@ -120,11 +121,11 @@ npx -y @taskade/cli plug cursor --yes --json
 | --- | --- | --- |
 | `listed` | You gave no client name. `clients` holds each client with its `id`, its `name` and `found`. | 0 |
 | `preview` | Nothing changed. `commands` or `block` is the change. Run `apply` to make it. | 0 |
-| `applied` | The CLI wrote the file, or the client command ended with no error. `next` is the next step of the user. | 0 |
+| `applied` | The CLI wrote the file, or the client command ended with no error. `next` is the next step of the user. `remove` tells how to remove the server. | 0 |
 | `already_connected` | The client already has an equal `taskade` entry, or a plugin gives the server. The CLI cannot see if the user signed in. | 0 |
 | `command_missing` | The command of the client is not on your PATH. Do the `next` step, then run `apply`. | 0 |
 | `manual` | The CLI cannot add the server to Claude Desktop. Open the `link`, or do the `steps` in the app. | 0 |
-| `failed` | `error` tells you why. A wrong argument gives `failed` too. | 1 |
+| `failed` | `error` tells you why. A wrong argument gives `failed` too. `next` gives the step when the CLI knows one. | 1 |
 
 - Only `applied` and `already_connected` mean that the client has the server. Exit code 0 alone does not.
 - `changed` is true when a config changed. With `failed`, it means that a part of the change is in place, for example a server with no sign-in.
@@ -134,7 +135,9 @@ npx -y @taskade/cli plug cursor --yes --json
 - For `vscode` without `--project`, the CLI cannot read the user profile. Thus the object has no `file`, a repeated run gives `applied` again, and `changed` stays false when the `code` command fails.
 - `copied` tells you if the `link` is in the clipboard. Only `claude-desktop` with `--yes` has it.
 - `warning` tells you which file or profile will hold your token. `commands` and `block` show only the start of the token, so run `apply` and do not copy them.
-- A later version can add keys and `action` values. It does not rename the ones on this page. The text in `error`, `next`, `steps` and `warning` can change.
+- `remove` tells you how to remove the server from the scope of the change. Only `applied` has it. The CLI removes nothing itself.
+- `next` is the next step. With `failed`, it is there for a wrong argument, an unknown client and a missing or wrong `TASKADE_TOKEN`.
+- A later version can add keys and `action` values. It does not rename the ones on this page. The text in `error`, `next`, `remove`, `steps` and `warning` can change.
 
 ### A machine with no browser: `--token`
 
@@ -157,7 +160,7 @@ npx @taskade/cli plug cursor --token
 npx @taskade/cli doctor
 ```
 
-`doctor` answers "why does my connection fail?" in plain lines. Each check line starts with `ok`, `fail`, or `--` (skipped). A check that does not fit in 80 columns has one sentence on each line. When the CLI knows the next step, it prints a `Next:` line under a failed check. `doctor` changes nothing on your machine. `whoami` is an alias of `doctor`.
+`doctor` answers "why does my connection fail?" in plain lines. Each check line starts with `ok`, `fail`, or `--` (skipped). A check that does not fit in 80 columns has one sentence on each line. When the CLI knows the next step, it prints a `Next:` line under the check. Under a skipped check, that line is an offer and not an error. `doctor` changes nothing on your machine. `whoami` is an alias of `doctor`.
 
 It checks:
 
@@ -195,10 +198,50 @@ fail  The server refused the token (401: Invalid or expired token).
 
 | Option | Effect |
 | --- | --- |
-| `--json` | Print the result as JSON, for scripts. |
+| `--json` | Print the result as one JSON object, for an agent or a script. See below. |
 | `--verbose` | Print the names of the tools that the server lists. |
 
 The exit code is 0 when every check passes and 1 when a check fails. `doctor` sends your token only to the server URL, and it does not follow a redirect with the token.
+
+### Read the result: `doctor --json`
+
+```bash
+npx -y @taskade/cli doctor --json
+```
+
+```json
+{
+  "ok": false,
+  "server": "https://www.taskade.com/mcp",
+  "checks": [
+    {
+      "group": "clients",
+      "status": "fail",
+      "message": "Grok Build (formerly Cursor): taskade server in ~/.cursor/mcp.json (user, sign-in) points at https://taskade.com/mcp and not at https://www.taskade.com/mcp.",
+      "next": "npx @taskade/cli plug cursor",
+      "client": "cursor",
+      "preview": "npx -y @taskade/cli plug cursor --json"
+    },
+    {
+      "group": "clients",
+      "status": "ok",
+      "message": "Claude Code: taskade server in ~/.claude.json (user, sign-in) points at https://www.taskade.com/mcp.",
+      "client": "claude-code",
+      "signIn": "unknown"
+    }
+  ]
+}
+```
+
+- `ok` is true when no check has the status `fail`. It does not tell you that a client is connected, because the CLI cannot see if you signed in.
+- `server` is the server URL in use. It is `null` when `TASKADE_MCP_URL` is not valid.
+- Each check has a `group` (`machine`, `server`, `token` or `clients`), a `status` and a `message`. It has a `next` when the CLI knows the next step.
+- `status` is `ok`, `fail` or `skip`. With `skip`, the CLI did not do the check, or it found no client or no entry. A `next` is then an offer and not an error.
+- A check of the group `clients` has `client`, the id of the client.
+- `preview` is the `plug` command that shows the change for that client as one JSON object. It asks no question and changes nothing. `next` holds the command for a person.
+- A check has no `preview` when `plug` alone cannot repair the state. Examples are an entry in the local scope of Claude Code, and a user file that is not valid JSON.
+- `signIn` is `"unknown"` on a check with the status `ok` for an entry that signs in with the browser. The entry is right, but only the client knows if you signed in.
+- With `--verbose` and a token that works, `tools` holds the names of the tools.
 
 ## Environment
 
@@ -214,9 +257,35 @@ The exit code is 0 when every check passes and 1 when a check fails. `doctor` se
 | Command | Effect |
 | --- | --- |
 | `help`, `--help`, `-h` | Show the help. |
+| `help --json` | Print the help as one JSON object, for an agent or a script. See below. |
 | `--version`, `-v` | Show the version. |
 
 An unknown command prints a short message and exits 1.
+
+### The help as data: `help --json`
+
+```bash
+npx -y @taskade/cli help --json
+```
+
+The command prints one JSON object and changes nothing. The object comes from the lists that the CLI itself reads, so it always agrees with the installed version.
+
+| Key | Content |
+| --- | --- |
+| `name`, `version` | The npm package and its version. |
+| `run` | The command that runs the CLI with no question from `npx`: `npx -y @taskade/cli`. |
+| `server` | The server URL in use, or `null` when `TASKADE_MCP_URL` is not valid. |
+| `commands` | Each command with its `name`, `aliases`, `usage`, `summary` and `options`. `readOnly` is true when the command never changes a config. `result` describes the object that `--json` prints. |
+| `options` | The options that work with no command. |
+| `examples` | The examples of the text help, each with its `command` and its `summary`. |
+| `clients` | Each client with its `id`, `name`, `aliases` and `docs`. `project` and `token` tell you if `plug` takes `--project` and `--token` for it. `remove` and `removeProject` tell you how to remove the server. |
+| `actions` | Each `action` of `plug --json` with its `exitCode`, its `meaning`, and what to do `then`. |
+| `statuses` | Each `status` of a check of `doctor --json`, with its `mark` in the text output and its `meaning`. |
+| `exitCodes` | The exit codes 0 and 1 and their `meaning`. |
+| `environment` | The environment variables that the CLI reads. |
+| `docs` | The links to `AGENTS.md` and to this file. |
+
+`--help --json` and `--json` with no command print the same object. A later version can add keys. It does not rename the ones on this page.
 
 ## Requirements
 
@@ -224,7 +293,7 @@ Node.js 18 or later. The CLI has no dependencies.
 
 ## Use with an AI agent
 
-An AI agent can run this CLI for you. [AGENTS.md](https://github.com/taskade/cli/blob/main/AGENTS.md) holds the rules: preview the change with `--json`, ask the user, then apply it. [llms.txt](https://github.com/taskade/cli/blob/main/llms.txt) is the short version.
+An AI agent can run this CLI for you. [AGENTS.md](https://github.com/taskade/cli/blob/main/AGENTS.md) holds the rules: preview the change with `--json`, ask the user, then apply it. [llms.txt](https://github.com/taskade/cli/blob/main/llms.txt) is the short version. An agent with no access to these files can run `npx -y @taskade/cli help --json`.
 
 ## Common questions
 
@@ -298,15 +367,17 @@ npx @taskade/cli plug cursor --print
 
 ### How do I undo the change and remove Taskade from a client?
 
-Remove the `taskade` server from the client. Your other servers stay. After a change with `--project`, delete the entry from the project file.
+Remove the `taskade` server from the client. Your other servers stay. The CLI has no command that removes a server, so you do this step in the client.
 
-| Client | How to remove the server |
-| --- | --- |
-| Claude Code | `claude mcp remove --scope user taskade` |
-| Codex | `codex mcp remove taskade` |
-| Grok Build (formerly Cursor) | Delete the `taskade` entry from `~/.cursor/mcp.json`, or restore the backup copy beside it. |
-| VS Code | Run `MCP: Open User Configuration`, then delete the `taskade` entry. |
-| Claude Desktop | Open Customize, then Connectors. In the menu of the Taskade connector, select Remove. |
+| Client | How to remove the server | After a change with `--project` |
+| --- | --- | --- |
+| Claude Code | Run: `claude mcp remove --scope user taskade` | Run: `claude mcp remove --scope project taskade` |
+| Codex | Run: `codex mcp remove taskade` | Codex has no project file. |
+| Grok Build (formerly Cursor) | Delete the `taskade` entry from `~/.cursor/mcp.json`. You can also restore the backup copy beside it. | Delete the `taskade` entry from `.cursor/mcp.json` in the project folder. |
+| VS Code | Run `MCP: Open User Configuration`, then delete the `taskade` entry. | Delete the `taskade` entry from `.vscode/mcp.json` in the project folder. |
+| Claude Desktop | Open Customize, then Connectors. In the menu of the Taskade connector, select Remove. | Claude Desktop has no project file. |
+
+With `--json`, the result of `applied` holds the same step in `remove`, and `help --json` lists the step of each client.
 
 ### Why does my Taskade MCP connection fail?
 

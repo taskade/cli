@@ -7,7 +7,18 @@
 // The token check follows the Streamable HTTP transport:
 // https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http
 
-import { CLIENTS, DEFAULT_SERVER_URL, RUN, SERVER_NAME, TOKEN_PAGE, clientEntries, pluginServers, sameUrl, serverUrl } from "./clients.mjs";
+import {
+  CLIENTS,
+  DEFAULT_SERVER_URL,
+  RUN,
+  RUN_NO_QUESTION,
+  SERVER_NAME,
+  TOKEN_PAGE,
+  clientEntries,
+  pluginServers,
+  sameUrl,
+  serverUrl,
+} from "./clients.mjs";
 import { JSON_RULE } from "./config-file.mjs";
 import { redact } from "./plug.mjs";
 import { getEnv, tildify } from "./system.mjs";
@@ -15,14 +26,27 @@ import { getEnv, tildify } from "./system.mjs";
 const PROTOCOL_VERSION = "2025-06-18";
 const TIMEOUT_MS = 15000;
 
+/**
+ * Each `status` of a check, with the mark that starts its line in the text output.
+ * `help --json` prints this list. Add no other status.
+ */
+export const STATUSES = [
+  { status: "ok", mark: "ok", meaning: "The check passed. For a client, the entry points at the server. The CLI cannot see if the user signed in." },
+  { status: "fail", mark: "fail", meaning: "The check failed. `next` gives the step when the CLI knows one." },
+  { status: "skip", mark: "--", meaning: "The CLI did not do the check, or found no client or no entry. A `next` is then an offer, not an error." },
+];
+
 export async function doctor(io, opts) {
   const checks = [];
   // The sentences of each check, for the terminal. The result object holds one text for `message` and for `next`.
   const layout = [];
-  /** `message` and `next` are a text or a list of sentences. */
-  const add = (group, status, message, next) => {
+  /**
+   * `message` and `next` are a text or a list of sentences.
+   * `extra` holds the keys that only --json shows: `client`, `preview` and `signIn`.
+   */
+  const add = (group, status, message, next, extra) => {
     const one = (text) => [].concat(text).join(" ");
-    checks.push({ group, status, message: one(message), ...(next ? { next: one(next) } : {}) });
+    checks.push({ group, status, message: one(message), ...(next ? { next: one(next) } : {}), ...extra });
     layout.push({ message: [].concat(message), next: [].concat(next || []) });
   };
   let tools;
@@ -66,7 +90,7 @@ export async function doctor(io, opts) {
     const text = start + sentences.join(" ");
     out(text.length <= 80 ? text : start + sentences.join("\n" + " ".repeat(start.length)));
   };
-  const mark = { ok: "ok  ", fail: "fail", skip: "--  " };
+  const mark = Object.fromEntries(STATUSES.map((s) => [s.status, s.mark.padEnd(4)]));
   out(`Taskade doctor${url ? ` (server: ${url})` : ""}`);
   let group = null;
   checks.forEach((c, i) => {
@@ -391,7 +415,9 @@ function describeEntry(entry) {
   return { access: sendsToken(entry) ? "token" : "sign-in", target: `points at ${target || "no url"}`, address: target };
 }
 
-function checkClient(io, client, add, url) {
+function checkClient(io, client, addCheck, url) {
+  // Each check of a client names it by its id, so that an agent does not read the name from the message.
+  const add = (group, status, message, next, extra) => addCheck(group, status, message, next, { client: client.id, ...extra });
   if (!client.detect(io)) {
     add("clients", "skip", `${client.name}: not found on this machine.`);
     return;
@@ -422,8 +448,16 @@ function checkClient(io, client, add, url) {
       const from = p.plugin ? `from the plugin ${p.plugin}` : `in ${tildify(io, p.file)}`;
       const { access, target, address } = describeEntry(p.entry);
       const text = `${client.name}: taskade server ${from} (${p.label}, ${access}) ${target}`;
-      if (isWrongAddress(address, right)) add("clients", "fail", `${text} and not at ${right}.`, replaceStep(client, p.label, access === "token"));
-      else add("clients", "ok", `${text}.`);
+      if (isWrongAddress(address, right)) {
+        const usesToken = access === "token";
+        // `plug` does not write the local scope of Claude Code, and a wrong entry there hides the entry that `plug` writes.
+        // So no `plug` command alone repairs that state, and the check has no preview. `next` gives both steps.
+        const extra = p.label === "local" ? undefined : { preview: previewStep(client, p.label, usesToken) };
+        add("clients", "fail", `${text} and not at ${right}.`, replaceStep(client, p.label, usesToken), extra);
+      } else {
+        // The entry is right, but only the client knows if the user signed in. An agent must not read "ok" as "signed in".
+        add("clients", "ok", `${text}.`, undefined, access === "sign-in" ? { signIn: "unknown" } : undefined);
+      }
     }
     return;
   }
@@ -431,7 +465,10 @@ function checkClient(io, client, add, url) {
     client.id === "vscode"
       ? [`${client.name}: installed, no taskade server found in .vscode/mcp.json of this folder.`, "The CLI cannot read the user profile."]
       : `${client.name}: installed, no taskade server found.`;
-  add("clients", "skip", message, `${RUN} plug ${client.id}`);
+  // The command in `next` writes the user scope. When the user file is not valid JSON, the first step is to repair that file,
+  // and `plug` refuses such a file. So the check has no preview then.
+  const extra = broken.some((p) => p.label === "user") ? undefined : { preview: previewStep(client) };
+  add("clients", "skip", message, `${RUN} plug ${client.id}`, extra);
 }
 
 /**
@@ -459,9 +496,22 @@ function sendsToken({ headers, bearer_token_env_var: variable }) {
   return Boolean(variable || Object.entries(headers || {}).some(([name, value]) => name.toLowerCase() === "authorization" && value));
 }
 
+/** The words of the `plug` command for one scope and one kind of access. */
+function plugWords(client, label, usesToken) {
+  return ["plug", client.id, label === "project" && "--project", usesToken && "--token"].filter(Boolean);
+}
+
+/**
+ * The command for an agent: it shows the change as one JSON object, asks no question and changes nothing.
+ * `next` holds the command for a person, which can ask a question in a terminal.
+ */
+function previewStep(client, label, usesToken) {
+  return [RUN_NO_QUESTION, ...plugWords(client, label, usesToken), "--json"].join(" ");
+}
+
 /** The command that replaces an entry in its own scope and keeps its kind of access. */
 function replaceStep(client, label, usesToken) {
-  const plug = [RUN, "plug", client.id, label === "project" && "--project", usesToken && "--token"].filter(Boolean).join(" ");
+  const plug = [RUN, ...plugWords(client, label, usesToken)].join(" ");
   // `plug` does not write the local scope of Claude Code, and an entry in that scope hides the entry that `plug` writes.
   return label === "local" ? `Run claude mcp remove --scope local ${SERVER_NAME}, then ${plug}` : plug;
 }

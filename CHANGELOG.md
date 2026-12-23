@@ -2,7 +2,14 @@
 
 ## 0.3.3
 
-This version changes only the text that the CLI prints. No exit code, no `action`, no JSON key and no question changes.
+This version changes the text that the CLI prints, and it adds output for an agent that only reads. No exit code, no `action` and no question changes. No JSON key changes its name or its type.
+
+### Added
+
+- `help --json` prints the help as one JSON object, for an agent or a script. It holds the version, the server URL in use, the commands with their options, the clients, each `action` of `plug --json`, each `status` of `doctor --json`, the exit codes and the environment variables. `--help --json` and `--json` with no command print the same object. These forms printed the text help. (#28)
+- The result of `plug --json` has `remove` after a change (`applied`). It tells how to remove the server from the scope of the change. The CLI still removes nothing itself. `help --json` lists the same step for each client. (#28)
+- In the result of `doctor --json`, each check of a client has `client`, the id of the client. A check that `plug` can repair has `preview`: the `plug` command with `-y` and `--json`, which shows the change and changes nothing. A check with the status `ok` for an entry that signs in has `signIn` with the value `"unknown"`, because the CLI cannot see the sign-in. `next` and the text output did not change. (#28)
+- The result of `plug --json` has `next` in four more states: `failed` for a wrong argument, for an unknown client and for a missing or wrong `TASKADE_TOKEN`, and `already_connected` with `--token`. The text output of these states did not change. (#28)
 
 ### Changed
 
@@ -15,6 +22,8 @@ This version changes only the text that the CLI prints. No exit code, no `action
 - A text that does not fit in 80 columns has one sentence on each line: the lines of `plug claude-desktop`, the token warning, and each check of `doctor`. `plug claude-desktop` says first why the CLI cannot add the connector. The result of `--json` keeps each text in one string. (#30)
 - The help gives three examples before the commands, names `-y` beside `--yes`, says that `cursor` is Grok Build, and fits in 80 columns. (#30)
 - `doctor` says "no connection" for a network error, with the cause in parentheses. It said "fetch failed". (#30)
+- The text help has one more line under `help`: "With --json, print the help as one JSON object." (#28)
+- `AGENTS.md` tells an agent how to read the result of `doctor --json`, how to remove the server from each client, and to test a token with `doctor` before `plug --token`. `README.md`, `llms.txt` and `context7.json` name `help --json`, `doctor --json` and the new keys. (#28)
 
 ### Fixed
 

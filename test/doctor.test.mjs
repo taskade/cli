@@ -395,7 +395,8 @@ test("doctor sees the Taskade server of a Claude Code plugin, runs no client com
   assert.deepEqual(await clientLines(box, server, "Claude Code"), [pluginLine("Claude Code", server, "user")]);
   const json = await runCli(box, ["doctor", "--json"], { TASKADE_MCP_URL: server.url });
   const [check] = JSON.parse(json.stdout).checks.filter((c) => c.message.startsWith("Claude Code: "));
-  assert.deepEqual(Object.keys(check), ["group", "status", "message"]);
+  // The check has no next step and no preview, because the client has the server. The CLI cannot see the sign-in.
+  assert.deepEqual(check, { group: "clients", status: "ok", message: check.message, client: "claude-code", signIn: "unknown" });
   assert.equal(check.status, "ok");
   assert.deepEqual(calls(box, "claude"), []);
   assert.deepEqual(snapshot(box.root), before);
