@@ -311,6 +311,49 @@ test("the last line of a failed doctor does not promise a Next line", async (t) 
   assert.ok(r.stdout.endsWith("\nA check failed. Read each fail line.\nA Next line gives the step when the CLI knows one.\n"));
 });
 
+test("doctor gives a fail line, and no error of the program, for a server answer of another shape", async (t) => {
+  const box = sandbox(t);
+  // Each case changes one answer of a server that passes each check.
+  const cases = {
+    "the sign-in metadata is null": [{ resource: null }, "server", /^Cannot read the sign-in metadata: \S+ did not return a JSON object\.$/],
+    "code_challenge_methods_supported is a number": [{ methods: 256 }, "server", /lacks: code_challenge_methods_supported with S256\.$/],
+    "the tool list is an object": [{ tools: {} }, "token", /^The token works, but the server lists no tools\.$/],
+  };
+  let answers = {};
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const json = (status, value, headers = {}) => res.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(value));
+    if (req.url === "/meta") return json(200, "resource" in answers ? answers.resource : { resource: `${base}/mcp`, authorization_servers: [base] });
+    if (req.url === "/.well-known/oauth-authorization-server") {
+      const endpoints = { issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, registration_endpoint: `${base}/register` };
+      return json(200, { ...endpoints, code_challenge_methods_supported: answers.methods ?? ["S256"] });
+    }
+    if (!req.headers.authorization) return json(401, {}, { "www-authenticate": `Bearer resource_metadata="${base}/meta"` });
+    if (req.method === "DELETE") return res.writeHead(204).end();
+    const message = JSON.parse(body);
+    if (message.id === undefined) return res.writeHead(202).end();
+    const result = message.method === "initialize" ? { protocolVersion: "2025-06-18" } : { tools: answers.tools ?? [{ name: "list_spaces" }] };
+    return json(200, { jsonrpc: "2.0", id: message.id, result });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const env = { TASKADE_MCP_URL: `http://127.0.0.1:${server.address().port}/mcp`, TASKADE_TOKEN: GOOD };
+
+  const good = await runCli(box, ["doctor", "--json"], env);
+  assert.equal(good.code, 0, good.stdout + good.stderr);
+  for (const [name, [change, group, message]] of Object.entries(cases)) {
+    answers = change;
+    const r = await runCli(box, ["doctor", "--json"], env);
+    assert.equal(r.stderr, "", name);
+    assert.equal(r.code, 1, name);
+    const failed = JSON.parse(r.stdout).checks.filter((c) => c.status === "fail");
+    assert.deepEqual(failed.map((c) => c.group), [group], name);
+    assert.match(failed[0].message, message, name);
+  }
+});
+
 // An entry that runs a command
 
 test("doctor names the command of an entry with no URL, and never its token", async (t) => {
