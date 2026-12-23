@@ -304,7 +304,7 @@ npx @taskade/cli doctor
 
 ### Which npm package is the official Taskade CLI?
 
-It is [`@taskade/cli`](https://www.npmjs.com/package/@taskade/cli), and its source is [taskade/cli](https://github.com/taskade/cli) on GitHub. The packages `taskade` and `taskade-cli` run the same CLI, so `npx taskade` works too. If `npx taskade` ends with the error `could not determine executable to run`, your npm uses a version before 2.1.0. Run this command in place of it:
+It is [`@taskade/cli`](https://www.npmjs.com/package/@taskade/cli), and its source is [taskade/cli](https://github.com/taskade/cli) on GitHub. The packages `taskade` and `taskade-cli` run the same CLI, so `npx taskade` works too. If `npx taskade` ends with the error `could not determine executable to run`, it uses a release of the package `taskade` before 2.1.0, which has no command. Run this command in place of it:
 
 ```bash
 npx @taskade/cli --version
