@@ -32,7 +32,7 @@
     "grok-build"
   ],
   "license": "MIT",
-  "homepage": "https://www.taskade.com/docs/mcp",
+  "homepage": "https://docs.taskade.com/developers/cli",
   "bugs": "https://github.com/taskade/cli/issues",
   "repository": {
     "type": "git",

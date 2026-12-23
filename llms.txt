@@ -22,6 +22,7 @@ In a result of `plug --json`, read `action`. Only `applied` and `already_connect
 - [README](https://github.com/taskade/cli/blob/main/README.md): the clients, the options, the token path and the environment variables
 - [Common questions](https://github.com/taskade/cli/blob/main/README.md#common-questions): how to connect each client, what changes, how to undo it, and why a connection fails
 - [AGENTS.md](https://github.com/taskade/cli/blob/main/AGENTS.md): the rules for an AI agent that runs this CLI, and the design rules for a contributor
+- [Taskade CLI docs](https://docs.taskade.com/developers/cli): the docs page for this CLI
 - [Hosted Taskade MCP](https://www.taskade.com/docs/mcp/hosted-mcp): the guide for the hosted server
 
 ## Related

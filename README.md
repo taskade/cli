@@ -28,6 +28,7 @@ Set up Taskade for me. Read and follow https://www.taskade.com/SKILL.md
 
 - The Taskade skills: [taskade/skills](https://github.com/taskade/skills)
 - The Taskade MCP server and plugin: [taskade/mcp](https://github.com/taskade/mcp)
+- The CLI docs: [Taskade CLI](https://docs.taskade.com/developers/cli)
 - The hosted server guide: [Hosted Taskade MCP](https://www.taskade.com/docs/mcp/hosted-mcp)
 - The Taskade documentation: [docs.taskade.com](https://docs.taskade.com) (open source at [taskade/docs](https://github.com/taskade/docs))
 
