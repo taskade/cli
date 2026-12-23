@@ -11,6 +11,7 @@
 ## Checks
 
 <!-- Write how you checked the change and what you saw. Name what you did not check. -->
+<!-- Run this branch through npx, and paste the result: npx -y github:taskade/cli#<branch> --version -->
 
 - [ ] `npm test` passes.
 - [ ] The CLI has no new dependency.

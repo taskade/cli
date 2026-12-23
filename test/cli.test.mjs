@@ -5,6 +5,7 @@ import { COMMANDS, helpObject, helpText, parseArgs } from "../src/cli.mjs";
 import { CLIENTS } from "../src/clients.mjs";
 import { STATUSES } from "../src/doctor.mjs";
 import { ACTIONS } from "../src/plug.mjs";
+import { AGENT_VARIABLES } from "../src/system.mjs";
 import { calls, fakeCommand, runCli, sandbox } from "./helpers.mjs";
 
 const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
@@ -110,7 +111,7 @@ test("plug --json gives one object on stdout for a wrong argument", async (t) =>
     assert.equal(r.code, 1, args.join(" "));
     assert.equal(r.stderr, "");
     const { error: text, next, ...rest } = JSON.parse(r.stdout);
-    assert.deepEqual(rest, { ok: false, client, action: "failed", changed: false });
+    assert.deepEqual(rest, { ok: false, client, action: "failed", changed: false, version: pkg.version });
     assert.match(text, error);
     // The next step names the JSON help, or the variable for the token. It never repeats the wrong argument.
     assert.equal(
@@ -123,28 +124,51 @@ test("plug --json gives one object on stdout for a wrong argument", async (t) =>
   }
 });
 
-test("a wrong argument outside plug stays text on stderr, also with --json", async (t) => {
+test("with --json, each command gives the object of plug for a wrong argument, and the text of the terminal in error", async (t) => {
   const box = sandbox(t);
-  for (const args of [["nonexistent", "--json"], ["doctor", "extra", "--json"], ["doctor", "--yes", "--json"], ["plug", "--force"]]) {
-    const r = await runCli(box, args);
-    assert.equal(r.code, 1, args.join(" "));
-    assert.equal(r.stdout, "");
-    assert.ok(r.stderr.length > 0);
+  for (const args of [
+    ["nonexistent"],
+    ["unplug", "cursor"],
+    ["doctor", "extra"],
+    ["doctor", "--yes"],
+    ["doctor", "--bogus"],
+    ["whoami", "--bogus"],
+    ["help", "--force"],
+    ["--force"],
+    ["doctor", `--token=${TOKEN}`],
+    [`key=${TOKEN}`],
+  ]) {
+    const text = await runCli(box, args);
+    assert.deepEqual([text.code, text.stdout], [1, ""], args.join(" "));
+    const r = await runCli(box, [...args, "--json"]);
+    assert.deepEqual([r.code, r.stderr], [1, ""], args.join(" "));
+    assert.ok(!r.stdout.includes(TOKEN));
+    const { next, ...rest } = JSON.parse(r.stdout);
+    assert.deepEqual(rest, { ok: false, client: null, action: "failed", changed: false, version: pkg.version, error: text.stderr.trimEnd() });
+    assert.match(next, /npx -y @taskade\/cli help --json$|^Ask the user to set TASKADE_TOKEN\. /);
   }
 });
 
-test("the help, README.md and AGENTS.md name each client and each action, and llms.txt names each client", () => {
+test("each file that describes the CLI names each client and each action", () => {
   const actions = ["listed", "preview", "applied", "already_connected", "command_missing", "manual", "failed"];
   // This list is the public contract. A rename or a removal in ACTIONS must fail here.
   assert.deepEqual(ACTIONS.map((a) => a.action).slice(0, actions.length), actions);
-  for (const word of [...CLIENTS.map((c) => c.id), ...actions]) assert.ok(helpText().includes(word), `help: ${word}`);
-  for (const name of ["README.md", "AGENTS.md", "llms.txt"]) {
+  const words = [...CLIENTS.map((c) => c.id), ...ACTIONS.map((a) => a.action)];
+  for (const word of words) assert.ok(helpText().includes(word), `help: ${word}`);
+  // Without the lists of the object, so that a sentence cannot hide a name that a list lacks.
+  const help = helpObject({ env: {}, version: pkg.version });
+  assert.deepEqual([...help.clients.map((c) => c.id), ...help.actions.map((a) => a.action)], words, "help --json");
+  for (const name of ["README.md", "AGENTS.md", "llms.txt", "context7.json"]) {
     const text = read(name);
-    for (const client of CLIENTS) assert.ok(text.includes(`\`${client.id}\``), `${name}: ${client.id}`);
-    if (name === "llms.txt") continue;
+    for (const word of words) assert.ok(text.includes(`\`${word}\``), `${name}: ${word}`);
+    if (name === "llms.txt" || name === "context7.json") continue;
     for (const client of CLIENTS) for (const alias of client.aliases) assert.ok(text.includes(`\`${alias}\``), `${name}: ${alias}`);
-    for (const action of actions) assert.ok(text.includes(`| \`${action}\` |`), `${name}: ${action}`);
+    for (const { action } of ACTIONS) assert.ok(text.includes(`| \`${action}\` |`), `${name}: the row of ${action}`);
   }
+  // npm shows the keywords. A client is there by its id.
+  for (const client of CLIENTS) assert.ok(pkg.keywords.includes(client.id), `package.json: ${client.id}`);
+  // README.md lists the variables of an agent.
+  for (const { name, agent } of AGENT_VARIABLES) assert.ok(read("README.md").includes(`| \`${name}\` | ${agent} |`), `README.md: ${name}`);
 });
 
 test("the help fits in 80 columns, gives examples before the commands, and names Grok Build", () => {
@@ -153,6 +177,11 @@ test("the help fits in 80 columns, gives examples before the commands, and names
   assert.ok(text.indexOf("\nEXAMPLES\n") > 0 && text.indexOf("\nEXAMPLES\n") < text.indexOf("\nCOMMANDS\n"));
   assert.match(text, /^ {2}npx @taskade\/cli plug {2,}List the clients on this machine\.$/m);
   assert.match(text, /^ {2}--yes, -y {3}Apply the change with no question\.$/m);
+  // A name that does not fit in its column has a line of its own.
+  assert.match(text, /^ {2}--print, --dry-run\n {14}Show the command or the config block\. Change nothing\.$/m);
+  // The rules of an agent are in the package only here. They stand last, so that a person reads them last.
+  const agent = text.slice(text.indexOf("\nFOR AN AI AGENT\n"));
+  for (const part of ["npx -y @taskade/cli plug <client> --json\n", '"apply"', '"action"', "/AGENTS.md\n"]) assert.ok(agent.includes(part), part);
   assert.ok(text.includes("\n  The client cursor is Grok Build (formerly Cursor).\n"));
 });
 
@@ -165,11 +194,13 @@ test("a wrong argument gives the next step", async (t) => {
     [["plug", "cursor", "--jsno"], ["Unknown option: --jsno", "The options of plug are --yes, --print, --project, --token and --json."]],
     [["whoami", "--jsno"], ["Unknown option: --jsno", "The options of whoami are --json and --verbose."]],
     [["doctor", "--yes"], ["The option --yes does not apply to doctor.", "The options of doctor are --json and --verbose."]],
+    [["doctor", "-y"], ["The option --yes does not apply to doctor.", "The options of doctor are --json and --verbose."]],
+    [["doctor", "--dry-run"], ["The option --dry-run does not apply to doctor.", "The options of doctor are --json and --verbose."]],
     [["plug", "cursor", "codex"], ["Too many arguments for plug: codex", "plug takes one client. Run it one time for each client."]],
     [["doctor", "extra"], ["Too many arguments for doctor: extra", "doctor takes no argument."]],
     [
-      ["plug", "grok-build"],
-      ["Unknown client: grok-build", "Known clients: claude-code, claude-desktop, cursor, codex, vscode", "The client cursor is Grok Build (formerly Cursor)."],
+      ["plug", "grok"],
+      ["Unknown client: grok", "Known clients: claude-code, claude-desktop, cursor, codex, vscode", "The client cursor is Grok Build (formerly Cursor)."],
     ],
   ]) {
     const r = await runCli(box, args);
@@ -185,7 +216,7 @@ test("a wrong argument gives the next step", async (t) => {
 
 // help --json
 
-const HELP_KEYS = ["name", "version", "run", "server", "commands", "options", "examples", "clients", "actions", "statuses", "exitCodes", "environment", "docs"];
+const HELP_KEYS = ["name", "version", "run", "server", "commands", "options", "examples", "clients", "actions", "statuses", "exitCodes", "environment", "agentVariables", "docs"];
 
 test("help --json prints the help as one object, for each form of the help command", async (t) => {
   const box = sandbox(t);
@@ -235,7 +266,7 @@ test("help --json and the text help come from the same lists", () => {
       // Each option and each alias is a word that the parser accepts.
       for (const word of [option.name, ...option.aliases]) assert.equal(parseArgs([word]).error, undefined, word);
       // The text help shows the option with its short names, as in "--yes, -y".
-      if (command.name !== "help") assert.ok(text.includes(`  ${[option.name, ...option.aliases].join(", ")} `), `${command.name}: ${option.name}`);
+      if (command.name !== "help") assert.match(text, new RegExp(`^  ${[option.name, ...option.aliases].join(", ")}( |$)`, "m"), `${command.name}: ${option.name}`);
     }
   }
   // The summary of each entry is the text of the help, with its line breaks as spaces.
@@ -281,6 +312,7 @@ test("help --json and the text help come from the same lists", () => {
   assert.deepEqual(help.exitCodes.map((e) => e.code), [0, 1]);
   for (const variable of help.environment.slice(0, 2)) assert.ok(text.includes(`  ${variable.name} `), variable.name);
   assert.deepEqual(help.environment.map((v) => v.name), ["TASKADE_TOKEN", "TASKADE_MCP_URL", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "CLAUDE_CODE_PLUGIN_CACHE_DIR"]);
+  assert.deepEqual(help.agentVariables, AGENT_VARIABLES);
 });
 
 test("the facts of help --json agree with plug: --project and --token work only for a client that takes them", async (t) => {
@@ -320,8 +352,9 @@ test("a wrong argument with help --json is still an error", async (t) => {
   for (const args of [["help", "--json", "--force"], ["--json", `--token=${TOKEN}`]]) {
     const r = await runCli(box, args);
     assert.equal(r.code, 1, args.join(" "));
-    assert.equal(r.stdout, "");
-    assert.ok(r.stderr.length > 0 && !r.stderr.includes(TOKEN));
+    assert.equal(r.stderr, "");
+    assert.equal(JSON.parse(r.stdout).action, "failed");
+    assert.ok(!r.stdout.includes(TOKEN));
   }
 });
 
@@ -354,6 +387,8 @@ test("AGENTS.md holds the row of each action, README.md holds its exit code, and
     }
     for (const key of ["`remove`", "`preview`", "`client`", "`signIn`"]) assert.ok(text.includes(key), `${name}: ${key}`);
     for (const { status } of STATUSES) assert.ok(text.includes(`\`${status}\``), `${name}: ${status}`);
-    for (const command of COMMANDS) for (const option of command.options) assert.ok(text.includes(`\`${option.name}\``), `${name}: ${option.name}`);
+    for (const command of COMMANDS) for (const option of command.options) {
+      for (const word of [option.name, ...option.aliases.filter((alias) => alias.startsWith("--"))]) assert.ok(text.includes(`\`${word}\``), `${name}: ${word}`);
+    }
   }
 });

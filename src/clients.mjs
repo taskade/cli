@@ -113,7 +113,7 @@ export const CLIENTS = [
     id: "cursor",
     // The editor has a new name. The id, the command and the config paths keep the old one.
     name: "Grok Build (formerly Cursor)",
-    aliases: [],
+    aliases: ["grok-build"],
     project: true,
     token: true,
     // A new file has no backup copy, so the text names only the step that always works. `backup` in the result names the copy.
@@ -153,9 +153,13 @@ export const CLIENTS = [
 /** The one client whose id is not the name of its product. */
 export const CURSOR_NOTE = "The client cursor is Grok Build (formerly Cursor).";
 
-/** @param {string} name */
+/**
+ * Find a client by its id or an alias. The case of the letters does not matter, so "Cursor" is the client cursor.
+ * @param {string | undefined} name
+ */
 export function findClient(name) {
-  return CLIENTS.find((c) => c.id === name || c.aliases.includes(name)) || null;
+  const word = (name || "").toLowerCase();
+  return CLIENTS.find((c) => c.id === word || c.aliases.includes(word)) || null;
 }
 
 /**

@@ -50,7 +50,9 @@ npx @taskade/cli plug vscode
 npx @taskade/cli plug claude-desktop
 ```
 
-Each command shows the change first. In a terminal, it asks for a "y" before it changes anything. On a pipe or in CI, it only prints. After a change, it prints one prompt to try. `connect` is an alias of `plug`, `claude` is an alias of `claude-code`, and `code` is an alias of `vscode`.
+Each command shows the change first. In a terminal, it asks for a "y" before it changes anything. With no terminal, for example on a pipe, it only prints. For an AI agent, it only prints too. After a change, it prints one prompt to try.
+
+`connect` is an alias of `plug`. The aliases of the clients are `claude` for `claude-code`, `grok-build` for `cursor` and `code` for `vscode`. The case of the letters in a client name does not matter.
 
 | Client | What the CLI does | What changes on your machine |
 | --- | --- | --- |
@@ -82,10 +84,34 @@ Run `plug` with no client name to see which clients are on your machine.
 | Option | Effect |
 | --- | --- |
 | `--yes`, `-y` | Apply the change with no question. |
-| `--print` | Show the command or the config block. Change nothing. This is the default on a pipe or in CI. |
+| `--print`, `--dry-run` | Show the command or the config block. Change nothing. This is the default with no terminal, and for an AI agent. |
 | `--project` | Write the project file of the current folder, not the user file (Claude Code, Grok Build, VS Code). |
 | `--token` | Use a personal access token in place of the browser sign-in. See below. |
 | `--json` | Print one JSON object in place of the text, for an agent or a script. Ask no question. Change nothing without `--yes`. See below. |
+
+### An AI agent in a terminal
+
+Some agents run a command in a terminal where nobody can answer. When one of these variables is set, `plug` with a client name asks no question. It shows the change, changes nothing, and gives the command to run after you agree:
+
+```text
+CLAUDECODE is set. The CLI asks an AI agent no question.
+Nothing changed. After the user agrees, run: npx -y @taskade/cli plug cursor --yes
+```
+
+| Variable | Agent |
+| --- | --- |
+| `CLAUDECODE` | Claude Code |
+| `CODEX_THREAD_ID` | Codex |
+| `CURSOR_AGENT` | Grok Build (formerly Cursor) |
+| `GEMINI_CLI` | Gemini CLI |
+| `OPENCODE` | OpenCode |
+| `COPILOT_CLI` | GitHub Copilot CLI |
+| `AI_AGENT` | Each agent that sets this common variable |
+
+- An empty value, `0`, `false`, `no` and `off` mean that the variable is not set.
+- The variable has no other effect. The output stays text, and `--yes` applies the change.
+- An extension of an editor can set `CLAUDECODE` in the terminal of that editor. When you type the command there yourself, add `--yes` to apply the change.
+- The CLI sends the name of the agent to no server.
 
 ### Read the result: `plug --json`
 
@@ -101,6 +127,7 @@ npx -y @taskade/cli plug cursor --yes --json
   "client": "cursor",
   "action": "applied",
   "changed": true,
+  "version": "0.3.4",
   "file": "/home/you/.cursor/mcp.json",
   "block": {
     "mcpServers": {
@@ -131,6 +158,7 @@ npx -y @taskade/cli plug cursor --yes --json
 - Only `applied` and `already_connected` mean that the client has the server. Exit code 0 alone does not.
 - `changed` is true when a config changed. With `failed`, it means that a part of the change is in place, for example a server with no sign-in.
 - `replaces` is true when the change replaces a different `taskade` entry.
+- `version` is the version of the CLI.
 - `file` and `backup` are absolute paths.
 - `plugin` is the id of the plugin that gives the server, for example `taskade@taskade-skills`. The object then has no `file`, because the config file holds no entry.
 - For `vscode` without `--project`, the CLI cannot read the user profile. Thus the object has no `file`, a repeated run gives `applied` again, and `changed` stays false when the `code` command fails.
@@ -213,6 +241,7 @@ npx -y @taskade/cli doctor --json
 ```json
 {
   "ok": false,
+  "version": "0.3.4",
   "server": "https://www.taskade.com/mcp",
   "checks": [
     {
@@ -235,6 +264,7 @@ npx -y @taskade/cli doctor --json
 ```
 
 - `ok` is true when no check has the status `fail`. It does not tell you that a client is connected, because the CLI cannot see if you signed in.
+- `version` is the version of the CLI.
 - `server` is the server URL in use. It is `null` when `TASKADE_MCP_URL` is not valid.
 - Each check has a `group` (`machine`, `server`, `token` or `clients`), a `status` and a `message`. It has a `next` when the CLI knows the next step.
 - `status` is `ok`, `fail` or `skip`. With `skip`, the CLI did not do the check, or it found no client or no entry. A `next` is then an offer and not an error.
@@ -243,6 +273,7 @@ npx -y @taskade/cli doctor --json
 - A check has no `preview` when `plug` alone cannot repair the state. Examples are an entry in the local scope of Claude Code, and a user file that is not valid JSON.
 - `signIn` is `"unknown"` on a check with the status `ok` for an entry that signs in with the browser. The entry is right, but only the client knows if you signed in.
 - With `--verbose` and a token that works, `tools` holds the names of the tools.
+- A wrong argument gives no checks. It gives the object of `plug --json` with the `action` `failed`, and the exit code 1.
 
 ## Environment
 
@@ -261,7 +292,7 @@ npx -y @taskade/cli doctor --json
 | `help --json` | Print the help as one JSON object, for an agent or a script. See below. |
 | `--version`, `-v` | Show the version. |
 
-An unknown command prints a short message and exits 1.
+An unknown command prints a short message and exits 1. With `--json`, each wrong argument gives one JSON object on stdout, for each command: `ok` is false, `action` is `failed`, and `error` and `next` tell you why and what to do.
 
 ### The help as data: `help --json`
 
@@ -283,7 +314,8 @@ The command prints one JSON object and changes nothing. The object comes from th
 | `actions` | Each `action` of `plug --json` with its `exitCode`, its `meaning`, and what to do `then`. |
 | `statuses` | Each `status` of a check of `doctor --json`, with its `mark` in the text output and its `meaning`. |
 | `exitCodes` | The exit codes 0 and 1 and their `meaning`. |
-| `environment` | The environment variables that the CLI reads. |
+| `environment` | The environment variables that you can set for the CLI. |
+| `agentVariables` | The variables that show that an AI agent runs the CLI, each with its `name` and its `agent`. |
 | `docs` | The links to `AGENTS.md` and to this file. |
 
 `--help --json` and `--json` with no command print the same object. A later version can add keys. It does not rename the ones on this page.
@@ -360,7 +392,7 @@ Yes. The hosted Taskade MCP server works on every Taskade plan, Free included, a
 
 ### What does the CLI change on my computer?
 
-`plug` with a client name adds or replaces one `taskade` entry in the config of that client. Without `--yes`, it asks you first in a terminal, and it only prints the change on a pipe. For Claude Desktop, it asks nothing and changes only the clipboard. `plug` with no client name, `doctor` and `--print` change nothing:
+`plug` with a client name adds or replaces one `taskade` entry in the config of that client. Without `--yes`, it asks you first in a terminal, and it only prints the change on a pipe or for an AI agent. For Claude Desktop, it asks nothing and changes only the clipboard. `plug` with no client name, `doctor` and `--print` change nothing:
 
 ```bash
 npx @taskade/cli plug cursor --print
@@ -403,6 +435,8 @@ The design rules and the steps to add a client are in [AGENTS.md](AGENTS.md#work
 The sources of the npm entry package `taskade` and of the alias packages are in [packages/](packages/README.md).
 
 Run the tests with `npm test`. The tests use a temporary HOME and PATH, fake client commands, and a fake MCP server on `127.0.0.1`. They never touch the config of your machine.
+
+To run a branch before its release, use its name: `npx -y github:taskade/cli#<branch> help`. Each other command works in the same way.
 
 To release a version:
 

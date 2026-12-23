@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { test } from "node:test";
-import { calls, claudePlugin, codexPlugin, downUrl, fakeCommand, gitFolders, runCli, runInTerminal, sandbox } from "./helpers.mjs";
+import { VERSION } from "../src/cli.mjs";
+import { AGENT_VARIABLES } from "../src/system.mjs";
+import { HAS_PTY, calls, claudePlugin, codexPlugin, downUrl, fakeCommand, gitFolders, runCli, runInPty, runInTerminal, sandbox } from "./helpers.mjs";
 
 const SERVER = "https://www.taskade.com/mcp";
 const TOKEN = "tskdp_secret_value_0123456789";
@@ -159,6 +161,126 @@ test("on a pipe with no flag, plug only prints", async (t) => {
   assert.match(b.stdout, /--yes/);
   assert.deepEqual(calls(box, "claude"), []);
   assert.throws(() => statSync(cursorFile(box)));
+});
+
+// plug for an agent
+
+/** The commands of all clients, and the folder of Grok Build. */
+function allClients(box) {
+  for (const name of ["claude", "codex", "code", CLIPBOARD]) fakeCommand(box, name);
+  mkdirSync(join(box.home, ".cursor"), { recursive: true });
+}
+
+/** Each client that asks a question, with the start of that question. */
+const QUESTIONS = { "claude-code": "Run this command?", codex: "Run these commands?", cursor: "Write ~", vscode: "Run this command?" };
+
+test("in a terminal with a variable of an agent, plug shows the change, asks nothing and changes nothing", async (t) => {
+  const box = sandbox(t);
+  allClients(box);
+  for (const { name } of AGENT_VARIABLES) {
+    // Codex sets the id of its thread, and AI_AGENT holds a name.
+    const extraEnv = { [name]: name === "CODEX_THREAD_ID" ? "0199-abcd" : name === "AI_AGENT" ? "some-agent_1-2-3" : "1" };
+    for (const client of Object.keys(QUESTIONS)) {
+      const r = await runInTerminal(box, ["plug", client], { answer: true, extraEnv });
+      assert.equal(r.code, 0, `${name} ${client}`);
+      assert.deepEqual(r.questions, []);
+      assert.equal(r.stderr, "");
+      const end = `${name} is set. The CLI asks an AI agent no question.\nNothing changed. After the user agrees, run: npx -y @taskade/cli plug ${client} --yes\n`;
+      assert.ok(r.stdout.endsWith("\n" + end), r.stdout);
+      // The change is the text of a pipe. Only the last lines differ.
+      const pipe = await runCli(box, ["plug", client]);
+      assert.equal(r.stdout.slice(0, -end.length), pipe.stdout.replace(/Nothing changed\. To apply it, run: .*\n$/, ""));
+      assert.doesNotMatch(r.stdout, /some-agent|0199-abcd/, "the CLI prints the name of the variable and not its value");
+    }
+  }
+  for (const name of ["claude", "codex", "code"]) assert.deepEqual(calls(box, name), []);
+  assert.throws(() => statSync(cursorFile(box)));
+});
+
+test("for an agent in a terminal, the command keeps --project and --token, and plug claude-desktop copies nothing", async (t) => {
+  const box = sandbox(t);
+  allClients(box);
+  const extraEnv = { CLAUDECODE: "1", TASKADE_TOKEN: TOKEN };
+  const r = await runInTerminal(box, ["plug", "cursor", "--project", "--token"], { answer: true, extraEnv });
+  assert.deepEqual(r.questions, []);
+  assert.match(r.stdout, /\nNothing changed\. After the user agrees, run: npx -y @taskade\/cli plug cursor --project --token --yes\n$/);
+  noTokenIn(r);
+  const desktop = await runInTerminal(box, ["plug", "claude-desktop"], { extraEnv });
+  assert.equal(desktop.stdout, (await runCli(box, ["plug", "claude-desktop"])).stdout);
+  assert.deepEqual(calls(box, CLIPBOARD), []);
+});
+
+test("in a terminal with no variable of an agent, or with one that is off, plug asks the question", async (t) => {
+  const box = sandbox(t);
+  allClients(box);
+  const off = ["", " ", "0", "false", "No", "OFF"].flatMap((value) => AGENT_VARIABLES.map(({ name }) => ({ [name]: value })));
+  for (const extraEnv of [{}, ...off]) {
+    for (const [client, question] of Object.entries(QUESTIONS)) {
+      const r = await runInTerminal(box, ["plug", client], { extraEnv });
+      assert.equal(r.questions.length, 1, JSON.stringify(extraEnv));
+      assert.ok(r.questions[0].startsWith(question), r.questions[0]);
+      assert.ok(r.stdout.endsWith("\nNothing changed.\n"), r.stdout);
+    }
+  }
+});
+
+test("a variable of an agent changes no output on a pipe, with --json or with --print, and --yes still applies", async (t) => {
+  const box = sandbox(t);
+  allClients(box);
+  const extraEnv = { CLAUDECODE: "1", AI_AGENT: "some-agent" };
+  for (const client of [...Object.keys(QUESTIONS), "claude-desktop"]) {
+    for (const flags of [[], ["--print"], ["--json"]]) {
+      const args = ["plug", client, ...flags];
+      assert.deepEqual(await runCli(box, args, extraEnv), await runCli(box, args), args.join(" "));
+      if (flags.length === 0) continue;
+      assert.deepEqual(await runInTerminal(box, args, { extraEnv }), await runInTerminal(box, args), args.join(" "));
+    }
+  }
+  const applied = await runInTerminal(box, ["plug", "cursor", "--yes"], { extraEnv });
+  assert.deepEqual([applied.code, applied.questions], [0, []]);
+  assert.deepEqual(JSON.parse(readFileSync(cursorFile(box), "utf8")), { mcpServers: { taskade: { url: SERVER } } });
+});
+
+test("in a real pseudo terminal, plug ends for an agent and waits for a person", { skip: !HAS_PTY && "no command script" }, async (t) => {
+  const box = sandbox(t);
+  const agent = await runInPty(box, ["plug", "cursor"], { extraEnv: { CLAUDECODE: "1" } });
+  assert.deepEqual([agent.waited, agent.code], [false, 0], agent.output);
+  assert.match(agent.output, /\nCLAUDECODE is set\. The CLI asks an AI agent no question\.\nNothing changed\. After the user agrees, run: /);
+  assert.doesNotMatch(agent.output, /\[y\/N\]/);
+  const person = await runInPty(box, ["plug", "cursor"], { limit: 1500 });
+  assert.deepEqual([person.waited, person.code], [true, 0], person.output);
+  assert.match(person.output, /Write ~\/\.cursor\/mcp\.json\? \[y\/N\] /);
+  // The question goes to stderr. When stderr is not a terminal, nobody sees it, so the CLI asks nothing.
+  const hidden = await runInPty(box, ["plug", "cursor"], { redirect: "2>/dev/null" });
+  assert.deepEqual([hidden.waited, hidden.code], [false, 0], hidden.output);
+  assert.match(hidden.output, /\nNothing changed\. To apply it, run: npx @taskade\/cli plug cursor --yes\n/);
+  assert.throws(() => statSync(cursorFile(box)));
+});
+
+test("--dry-run is another name of --print", async (t) => {
+  const box = sandbox(t);
+  allClients(box);
+  for (const client of [...Object.keys(QUESTIONS), "claude-desktop"]) {
+    for (const flags of [[], ["--json"], ["--project"]]) {
+      const run = (flag) => runInTerminal(box, ["plug", client, flag, ...flags], { answer: true });
+      assert.deepEqual(await run("--dry-run"), await run("--print"), `${client} ${flags}`);
+    }
+  }
+  const both = await runCli(box, ["plug", "cursor", "--dry-run", "--yes"]);
+  assert.deepEqual([both.code, both.stderr], [1, "Use --print or --yes, not both.\n"]);
+  assert.deepEqual([calls(box, "claude"), calls(box, "codex"), calls(box, "code")], [[], [], []]);
+  assert.throws(() => statSync(cursorFile(box)));
+});
+
+test("grok-build is an alias of cursor, and the case of a client name does not matter", async (t) => {
+  const box = sandbox(t);
+  const cursor = await runCli(box, ["plug", "cursor", "--json"]);
+  for (const name of ["grok-build", "Grok-Build", "Cursor", "CURSOR"]) {
+    // The result, the command in `apply` included, names the client by its id.
+    assert.deepEqual(await runCli(box, ["plug", name, "--json"]), cursor, name);
+  }
+  assert.equal((await plugJson(box, ["CLAUDE"])).client, "claude-code");
+  assert.equal((await plugJson(box, ["VSCode"])).client, "vscode");
 });
 
 // plug with no client
@@ -807,11 +929,13 @@ test("print mode, an equal entry, a no, and a failure give no first prompt", asy
 
 const ACTIONS = ["listed", "preview", "applied", "already_connected", "command_missing", "manual", "failed"];
 
-/** Check the rules of every result, and return the object. `r` is the run of `plug ... --json`. */
+/** Check the rules of every result, and return the object without `version`. `r` is the run of `plug ... --json`. */
 function resultOf(r) {
-  const result = JSON.parse(r.stdout);
-  assert.equal(r.stdout, JSON.stringify(result, null, 2) + "\n", "stdout holds one object and nothing else");
-  assert.deepEqual(Object.keys(result).slice(0, 4), ["ok", "client", "action", "changed"]);
+  const object = JSON.parse(r.stdout);
+  assert.equal(r.stdout, JSON.stringify(object, null, 2) + "\n", "stdout holds one object and nothing else");
+  assert.deepEqual(Object.keys(object).slice(0, 5), ["ok", "client", "action", "changed", "version"]);
+  const { version, ...result } = object;
+  assert.equal(version, VERSION);
   assert.ok(ACTIONS.includes(result.action), result.action);
   assert.equal(result.ok, result.action !== "failed");
   assert.equal(r.code, result.ok ? 0 : 1);

@@ -20,7 +20,7 @@ import {
   serverUrl,
 } from "./clients.mjs";
 import { JSON_RULE, deepEqual, lineDiff, mergedText, readConfig, writeConfig } from "./config-file.mjs";
-import { copyToClipboard, getEnv, homeDir, mask, runCommand, tildify, which } from "./system.mjs";
+import { agentVariable, copyToClipboard, getEnv, homeDir, mask, runCommand, tildify, which } from "./system.mjs";
 
 /**
  * @import { Options } from "./cli.mjs"
@@ -35,6 +35,7 @@ import { copyToClipboard, getEnv, homeDir, mask, runCommand, tildify, which } fr
  *   client: string | null,
  *   action: "listed" | "preview" | "applied" | "already_connected" | "command_missing" | "manual" | "failed" | null,
  *   changed: boolean,
+ *   version?: string,
  *   error?: string,
  *   clients?: { id: string, name: string, found: boolean }[],
  *   file?: string,
@@ -211,7 +212,7 @@ function signInAgain(next) {
  */
 export async function plug(io, opts) {
   /** @type {PlugResult} */
-  const result = { ok: true, client: null, action: null, changed: false };
+  const result = { ok: true, client: null, action: null, changed: false, version: io.version };
   /** @type {Base["note"]} */
   const note = (fields) => Object.assign(result, fields);
   const out = (text = "") => {
@@ -288,12 +289,16 @@ async function connect(base) {
     }
   }
 
-  // --json never asks. An agent can run in a terminal where nobody answers.
-  const mode = opts.print ? "print" : opts.yes ? "yes" : io.interactive && !opts.json ? "ask" : "print";
+  // --json never asks. An agent can run in a terminal where nobody answers, so a variable of an agent stops the question too.
+  // `agent` is set only when the variable makes this difference. On a pipe, nothing changes for an agent.
+  const canAsk = io.interactive && !opts.json && !opts.print && !opts.yes;
+  const agent = canAsk ? agentVariable(io) : null;
+  const mode = opts.yes ? "yes" : canAsk && !agent ? "ask" : "print";
   const flags = [opts.project && "--project", opts.token && "--token", "--yes", opts.json && "--json"].filter(Boolean);
-  const apply = [opts.json ? RUN_NO_QUESTION : RUN, "plug", client.id, ...flags].join(" ");
+  const apply = [opts.json || agent ? RUN_NO_QUESTION : RUN, "plug", client.id, ...flags].join(" ");
   const preview = () => {
-    out(`Nothing changed. To apply it, run: ${apply}`);
+    if (agent) out(`${agent} is set. The CLI asks an AI agent no question.`);
+    out(`Nothing changed. ${agent ? "After the user agrees" : "To apply it"}, run: ${apply}`);
     return end("preview", { apply });
   };
   /** @type {Context["applied"]} */

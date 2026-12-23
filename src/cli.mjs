@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { CLIENTS, CURSOR_NOTE, DEFAULT_SERVER_URL, RUN, RUN_NO_QUESTION, TOKEN_PAGE, findClient, serverUrl } from "./clients.mjs";
 import { STATUSES, doctor } from "./doctor.mjs";
 import { ACTIONS, plug, printResult, redact } from "./plug.mjs";
+import { AGENT_VARIABLES } from "./system.mjs";
 
 /**
  * @import { Io } from "./system.mjs"
@@ -53,13 +54,13 @@ export const COMMANDS = [
     aliases: ["connect"],
     readOnly: false,
     lines: [`Connect a client to ${DEFAULT_SERVER_URL}.`, "With no client, list the clients on this machine."],
-    result: "One object with `ok`, `client`, `action` and `changed`. `action` names the result, and `actions` lists each value.",
+    result: "One object with `ok`, `client`, `action`, `changed` and `version`. `action` names the result, and `actions` lists each value.",
     options: [
       { name: "--yes", aliases: ["-y"], lines: ["Apply the change with no question."] },
       {
         name: "--print",
-        aliases: [],
-        lines: ["Show the command or the config block. Change nothing.", "This is the default when the CLI does not run in a terminal."],
+        aliases: ["--dry-run"],
+        lines: ["Show the command or the config block. Change nothing.", "This is the default with no terminal, and for an AI agent."],
       },
       { name: "--project", aliases: [], lines: ["Write the project file of this folder, not the user file."] },
       {
@@ -85,11 +86,12 @@ export const COMMANDS = [
     readOnly: true,
     lines: ["Check why a connection fails. Changes nothing."],
     result:
-      "One object with `ok`, `server` and `checks`. `ok` is true when no check failed. Each check has `group`, `status` and `message`. " +
+      "One object with `ok`, `version`, `server` and `checks`. `ok` is true when no check failed. Each check has `group`, `status` and `message`. " +
       "A check can have `next`. A check of a client has `client`, and it can have `preview`: the command that shows the change as one JSON object. " +
       '`signIn` is "unknown" when the entry is right and the CLI cannot see if the user signed in. ' +
       "For the sign-in step, run `plug <client> --json`, with `--project` for an entry in the project scope. " +
-      "Read `next` only when the result is `already_connected`. Apply no other result for this purpose.",
+      "Read `next` only when the result is `already_connected`. Apply no other result for this purpose. " +
+      "A wrong argument gives no check. It gives the object of `plug` with the `action` `failed`.",
     options: [
       { name: "--json", aliases: [], lines: ["Print the result as JSON."] },
       { name: "--verbose", aliases: [], lines: ["Print the names of the tools that the server lists."] },
@@ -160,16 +162,21 @@ const TOKEN_REFUSAL =
 
 /**
  * The lines of one entry of the help: a name in a column of `width` characters, then its text.
+ * A name that does not fit in the column has a line of its own.
  * @param {string} name
  * @param {string[]} lines
  * @param {number} width
+ * @returns {string[]}
  */
 function entry(name, lines, width) {
+  if (name.length >= width) return [`  ${name}`, ...entry("", lines, width)];
   return lines.map((line, i) => `  ${(i ? "" : name).padEnd(width)}${line}`);
 }
 
 export function helpText() {
-  const clients = CLIENTS.map((c) => c.id + (c.aliases.length ? ` (${c.aliases.join(", ")})` : "")).join(", ");
+  // A no-break space keeps an alias on the line of its client.
+  const names = CLIENTS.map((c) => c.id + (c.aliases.length ? `\u00a0(${c.aliases.join(", ")})` : "")).join(", ");
+  const clients = wrap(names, 78).map((line) => `  ${line.replaceAll("\u00a0", " ")}`);
   const commands = COMMANDS.flatMap((c) =>
     entry(c.name + (c.args ? ` ${c.args}` : ""), [...c.lines, ...(c.aliases.length ? [`Alias: ${c.aliases.join(", ")}`] : [])], 16),
   );
@@ -196,7 +203,7 @@ COMMANDS
 ${commands.join("\n")}
 
 CLIENTS
-  ${clients}
+${clients.join("\n")}
   ${CURSOR_NOTE}
 
 ${sections.join("\n\n")}
@@ -209,6 +216,12 @@ ${environment.join("\n")}
 
 Most people need no CLI. Paste this into your agent:
   Set up Taskade for me. Read and follow https://www.taskade.com/SKILL.md
+
+FOR AN AI AGENT
+  1. Preview the change: ${RUN_NO_QUESTION} plug <client> --json
+  2. Tell the user what changes, and wait for a yes.
+  3. Run the command in "apply". Then read "action", not the exit code.
+  The rules: ${DOCS.agents}
 `;
 }
 
@@ -257,6 +270,7 @@ export function helpObject(io) {
     statuses: STATUSES,
     exitCodes: EXIT_CODES,
     environment: ENVIRONMENT.map((v) => ({ name: v.name, summary: v.summary || v.lines.join(" ") })),
+    agentVariables: AGENT_VARIABLES,
     docs: DOCS,
   };
 }
@@ -299,16 +313,16 @@ export async function main(argv, io) {
   const { opts, positionals, error } = parseArgs(argv);
   const [command, ...rest] = positionals;
   const name = ALIASES[command] || command;
-  // `plug --json` gives one object on stdout for a wrong argument too. `next` names the step of an agent.
+  // With --json, a wrong argument gives one object on stdout, for each command. `next` names the step of an agent.
   /** @param {string} text */
   const refuse = (text) => {
-    if (name === "plug" && opts.json) {
-      const client = findClient(rest[0])?.id ?? null;
+    if (opts.json) {
+      const client = (name === "plug" && findClient(rest[0])?.id) || null;
       const next =
         text === TOKEN_REFUSAL
           ? "Ask the user to set TASKADE_TOKEN. Then run the command with --token and with no token in it."
           : `For the commands and the options, run: ${RUN_NO_QUESTION} help --json`;
-      printResult(io, { ok: false, client, action: "failed", changed: false, error: text, next });
+      printResult(io, { ok: false, client, action: "failed", changed: false, version: io.version, error: text, next });
     } else {
       io.stderr.write(text + "\n");
     }
@@ -336,7 +350,11 @@ export async function main(argv, io) {
     return refuse(`Unknown command: ${redact(command)}\nUse plug, doctor or help. Run "${RUN} help" to see the options.`);
   }
   const wrong = Object.keys(opts).find((flag) => !COMMAND_FLAGS[name].includes(flag));
-  if (wrong) return refuse(`The option --${wrong} does not apply to ${command}.\n${optionHint}`);
+  if (wrong) {
+    // Name the word that the user typed, for example --dry-run and not --print. A short name such as -y gets its long name.
+    const typed = argv.find((arg) => arg.startsWith("--") && FLAGS[arg] === wrong) || `--${wrong}`;
+    return refuse(`The option ${typed} does not apply to ${command}.\n${optionHint}`);
+  }
   // With --token, a word that is not a client name can be the token itself. Do not echo it.
   if (opts.token && (rest.length > 1 || (rest[0] && !findClient(rest[0])))) return refuse(TOKEN_REFUSAL);
   const maxArgs = name === "plug" ? 1 : 0;

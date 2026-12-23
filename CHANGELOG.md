@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.4
+
+In a terminal, an AI agent gets no question. A person in a terminal sees the same text and the same question as before. Each JSON object keeps each key.
+
+### Added
+
+- `plug <client>` asks no question in a terminal when a variable of an AI agent is set, for example `CLAUDECODE`, `CURSOR_AGENT` or `AI_AGENT`. It shows the change, changes nothing, names the variable, and gives the command with `--yes` for after the user agrees. The CLI asked `[y/N]`, and an agent that could not answer waited until its tool stopped the command. `--yes` still applies the change, and the output stays text. `help --json` lists the variables in `agentVariables`.
+- `--dry-run` is another name of `--print`.
+- `grok-build` is an alias of the client `cursor`, and the case of the letters in a client name does not matter. `plug Cursor` gave "Unknown client". Each output still names the client `cursor`.
+- The results of `plug --json` and `doctor --json` have `version`, the version of the CLI.
+- The text help ends with four lines for an AI agent: preview, ask the user, apply, and the link to the rules.
+
+### Changed
+
+- With `--json`, each command prints one JSON object on stdout for a wrong argument. It is the object of `plug --json` with the `action` `failed`, with `error` and `next`. `doctor --json` with a wrong argument and an unknown command with `--json` printed text on stderr and nothing on stdout. The exit code stays 1.
+- In a terminal where stderr goes to a file or to `/dev/null`, `plug <client>` only shows the change. The question goes to stderr, so nobody saw it, and the command waited.
+- For an agent in a terminal, `plug claude-desktop` does not copy the link to the clipboard. With `--yes`, it copies the link.
+- `README.md` says that `plug` only prints with no terminal. It said "in CI", but a CI job can have a terminal.
+- `llms.txt` and `context7.json` name each `action`, and `llms.txt` names the path for a machine with no browser.
+
 ## 0.3.3
 
 This version changes the text that the CLI prints, and it adds output for an agent that only reads. No exit code, no `action` and no question changes. No JSON key changes its name or its type.

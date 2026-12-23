@@ -14,12 +14,12 @@
 | The Taskade server removed from a client | The step in "Remove the server" below. The CLI removes nothing. |
 | The commands, the options and the clients as data | `npx -y @taskade/cli help --json` |
 
-The clients are `claude-code` (alias `claude`), `codex`, `cursor`, `vscode` (alias `code`) and `claude-desktop`. The client `cursor` is Grok Build (formerly Cursor). The name of the argument and the config paths did not change.
+The clients are `claude-code` (alias `claude`), `codex`, `cursor` (alias `grok-build`), `vscode` (alias `code`) and `claude-desktop`. Each output names a client by its id. The client `cursor` is Grok Build (formerly Cursor). The name of the argument and the config paths did not change.
 
 ## Rules for an agent that runs this CLI
 
 - Write `npx -y @taskade/cli`. Without `-y`, `npx` can ask a question before it downloads the CLI, and wait for the answer.
-- Run `plug <client> --json` first. It prints one JSON object, asks no question and changes nothing. Without `--json`, `--print` or `--yes`, `plug <client>` can ask a question in a terminal and wait.
+- Run `plug <client> --json` first. It prints one JSON object, asks no question and changes nothing. Without `--json`, `--print` (or `--dry-run`) or `--yes`, `plug <client>` can ask a question in a terminal and wait. It asks no question when a variable of your agent is set, for example `CLAUDECODE` or `AI_AGENT`. `help --json` lists these variables in `agentVariables`.
 - Tell the user what changes: `commands` or `block`, and `replaces`. Only after the user agrees, run the command in `apply`. It adds `--yes`, which asks no question.
 - When `replaces` is true, the change removes a different `taskade` entry. The object does not show that entry, because it can hold a secret. Tell the user to look at it in `file` first.
 - When `plug codex --yes` adds the server without `--token`, it also starts the browser sign-in and waits for the user.
@@ -29,7 +29,7 @@ The clients are `claude-code` (alias `claude`), `codex`, `cursor`, `vscode` (ali
 - Never put a token on the command line. The CLI refuses it.
 - Never print, log or commit a config file that holds a token. Without `--json`, do not copy the output of `plug` to a log or an issue. It can show an old `taskade` entry, the lines near the change and the output of a client command, and these can hold secrets. With `--json`, the object shows none of them, and stderr holds the output of a client command. Only the `error` about invalid JSON can quote a few characters of the file.
 - `plug` and `doctor` see a Taskade plugin that the user installed in Claude Code or Codex. They do not see a plugin of another client, a plugin from a claude.ai account, or a plugin that an organization turns on. When a client has such a plugin, do not run `plug` for that client.
-- Read the result of `doctor --json`: `{ ok, server, checks }`. Each check has a `group`, a `status` (`ok`, `fail` or `skip`) and a `message`. It has a `next` when the CLI knows the next step.
+- Read the result of `doctor --json`: `{ ok, version, server, checks }`. Each check has a `group`, a `status` (`ok`, `fail` or `skip`) and a `message`. It has a `next` when the CLI knows the next step.
 - Exit code 0 means that the CLI ended with no error. It does not mean that the client is connected. For `plug --json`, read `action`.
 - Exit code 1 means an error. Examples are a wrong argument, a failed client command, and a failed `doctor` check.
 - The hosted server works on every Taskade plan, Free included. On a Free workspace, the account of the user needs a verified email address.
@@ -38,7 +38,7 @@ The clients are `claude-code` (alias `claude`), `codex`, `cursor`, `vscode` (ali
 
 ## Read the result of `plug --json`
 
-The object is the only text on stdout. The output of a client command goes to stderr. Each object has `ok`, `client`, `action` and `changed`.
+The object is the only text on stdout. The output of a client command goes to stderr. Each object has `ok`, `client`, `action`, `changed` and `version`, the version of the CLI.
 
 | `action` | What happened | What to do | Exit code |
 | --- | --- | --- | --- |
@@ -60,7 +60,7 @@ The object is the only text on stdout. The output of a client command goes to st
 
 ## Read the result of `doctor --json`
 
-The object is `{ ok, server, checks }`. `doctor` changes nothing, so run it without a question to the user.
+The object is `{ ok, version, server, checks }`. `doctor` changes nothing, so run it without a question to the user.
 
 - `ok` is true when no check has the status `fail`. It does not mean that a client is connected. Read the checks of the group `clients`.
 - Each check of the group `clients` has `client`, the id of the client. Take the client from this key, not from `message`.
@@ -76,7 +76,7 @@ The object is `{ ok, server, checks }`. `doctor` changes nothing, so run it with
 - For `vscode`, the CLI reads only `.vscode/mcp.json` of the current folder. It cannot read the user profile, also when the project file has an entry.
 - For `claude-desktop`, the CLI cannot read the connectors. Ask the user to look in the app.
 - With `--verbose` and a token that the server accepts, `tools` holds the names of the tools.
-- With an option or an argument that `doctor` does not know, stdout is empty, stderr holds the error, and the exit code is 1.
+- With an option or an argument that `doctor` does not know, the object has no `checks`. It is the object of `plug --json` with the `action` `failed`, and the exit code is 1. Each other command gives the same object for a wrong argument with `--json`.
 
 ## Remove the server
 
@@ -98,15 +98,17 @@ The CLI removes nothing. Tell the user the step, or do it after the user agrees.
 ## Work on this repository
 
 - `bin/cli.mjs` starts the CLI. `src/cli.mjs` parses the arguments. `src/plug.mjs` and `src/doctor.mjs` hold the two main commands.
-- Four lists hold the facts of the CLI: `COMMANDS` in `src/cli.mjs`, `CLIENTS` in `src/clients.mjs`, `ACTIONS` in `src/plug.mjs` and `STATUSES` in `src/doctor.mjs`. The parser, the text help and `help --json` read them. Add a command, an option, an `action` or a `status` only there.
+- Five lists hold the facts of the CLI: `COMMANDS` in `src/cli.mjs`, `CLIENTS` in `src/clients.mjs`, `ACTIONS` in `src/plug.mjs`, `STATUSES` in `src/doctor.mjs` and `AGENT_VARIABLES` in `src/system.mjs`. The parser, the text help and `help --json` read them. Add a command, an option, an `action`, a `status` or a variable of an agent only there.
+- Add a variable to `AGENT_VARIABLES` only with a public source that proves it, in a comment with its URL. The variable stops the question in a terminal and changes nothing else. Never switch the output to JSON for an agent, and never send the name of the agent to a server.
 - `help --json` prints one object and changes nothing. Never rename a key of it. A new key needs a row in `README.md`.
 - Add no dependency. Use only built-in modules that exist in Node.js 18.
 - In `src/`, read the environment from `io.env` with `getEnv`, never from `process.env`. The tests put a temporary HOME and PATH there.
 - When a client has its own command, use it: `claude mcp add`, `codex mcp add`, `code --add-mcp`. Edit a config file only when the client documents no command for that file.
 - Write a JSON config file only through `src/config-file.mjs`. It keeps every other key and server, keeps the file mode, writes a backup first, and renames a temp file over the old file. Never overwrite a file that holds invalid JSON.
-- In `src/plug.mjs`, two checks come before each change to a client config. Return `ctx.preview()` when `ctx.mode` is `"print"`. Then call `confirm`, which needs `--yes` or a "y" in the terminal. Without `--yes`, the mode is `"print"` when there is no terminal, and always with `--json`.
+- In `src/plug.mjs`, two checks come before each change to a client config. Return `ctx.preview()` when `ctx.mode` is `"print"`. Then call `confirm`, which needs `--yes` or a "y" in the terminal. Without `--yes`, the mode is `"print"` when there is no terminal, when `agentVariable` finds an agent, and always with `--json`.
 - In `src/plug.mjs`, write each line with `out`, `errorLine` or `fail`. They send the text through `redact`, which masks tokens. With `--json`, they write nothing, and `printResult` writes the object. It sends each string through `redact`, except the paths in `file` and `backup`. In these two, it masks only a complete token, because a program opens the path.
-- In `src/plug.mjs`, `end`, `ctx.applied`, `ctx.preview` and `fail` set the `action` of the result. Each path must end in one of them, except a declined question, because `--json` never asks. When a step changes something and a later step can fail, set `changed` with `note` directly after that step. Never rename an `action` or a key. A new `action` needs a row in `README.md` and in this file.
+- With `--json`, each command prints one object on stdout, also for a wrong argument. `refuse` in `src/cli.mjs` prints that object.
+- In `src/plug.mjs`, `end`, `ctx.applied`, `ctx.preview` and `fail` set the `action` of the result. Each path must end in one of them, except a declined question, because `--json` never asks. When a step changes something and a later step can fail, set `changed` with `note` directly after that step. Never rename an `action` or a key. A new `action` needs a row in `README.md` and in this file, and its name in `llms.txt` and `context7.json`.
 - In `src/plug.mjs`, run a client command with `ctx.run`. With `--token`, it sends the output of the command through `redact`. With `--json`, it sends the output to stderr.
 - In `src/doctor.mjs`, a check calls `add` and prints nothing. `doctor` changes nothing on the machine and starts no client command. Send each request with `request`, which adds the `User-Agent` header and the time limit.
 - In `src/doctor.mjs`, a check of a client gets `client` from `checkClient`. Give it a `preview` only when a `plug` command can repair the state. The text output shows neither key.
@@ -115,11 +117,12 @@ The CLI removes nothing. Tell the user the step, or do it after the user agrees.
 - `isWrongAddress` in `src/doctor.mjs` compares the URL of each `taskade` entry with the server URL. Never send a request to the URL in a client config. That address can be wrong, and the entry can hold a token.
 - Add a test for each new code path. Use `sandbox`, `fakeCommand` and `fakeMcpServer` from `test/helpers.mjs`. `npm test` runs only the files that the `test` script in `package.json` names.
 - Do a manual run in a temporary folder. Set `HOME` (`USERPROFILE` on Windows) and `PATH` to temporary folders too, remove `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_PLUGIN_CACHE_DIR` and `CODEX_HOME` from the environment, and start Node.js with its full path. `plug --yes` changes the real config of a client, and `--project` writes into the current folder.
-- The npm package holds `bin/`, `src/`, `package.json`, `README.md` and `LICENSE`. This file stays in the repository.
+- The npm package holds `bin/`, `src/`, `package.json`, `README.md` and `LICENSE`. This file stays in the repository. `test/packages.test.mjs` names each packed file, so add a new source file there.
+- To run a branch before its release, use `npx -y github:taskade/cli#<branch>` in the temporary folder.
 
 To add a client:
 
 1. In `src/clients.mjs`, add the client to `CLIENTS`, with a link to its public MCP documentation. The help and the client list come from this array. Set `project`, `token`, `remove` and, for a client with a project file, `removeProject`.
 2. In the same file, add its entry format to `expectedEntry` and its config files to `clientEntries`. `plug` uses the entry, and `doctor` reads the files. Make sure that `checkClient` in `src/doctor.mjs` knows the URL key and the token key of the entry.
 3. In `src/plug.mjs`, add a `case` to the `switch` in `connect`. Call `plugJsonFile` for a JSON file, or write a function like `plugCodex` for a client command.
-4. Add tests, and name the client in `README.md`, `AGENTS.md`, `llms.txt`, `context7.json` and `package.json`. Add its row to the two tables that tell how to remove the server.
+4. Add tests, and name the client in `README.md`, `AGENTS.md`, `llms.txt`, `context7.json` and `package.json`. A test fails when one of them lacks the client. Add its row to the two tables that tell how to remove the server.
