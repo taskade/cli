@@ -23,6 +23,38 @@ import { JSON_RULE } from "./config-file.mjs";
 import { redact } from "./plug.mjs";
 import { getEnv, tildify } from "./system.mjs";
 
+/**
+ * @import { Options } from "./cli.mjs"
+ * @import { Client } from "./clients.mjs"
+ * @import { Io } from "./system.mjs"
+ */
+
+/**
+ * The keys of a check that only --json shows. A check of a client has `client`, the id of the client.
+ * `preview` is the `plug` command that shows the change. `signIn` is "unknown" when the entry is right.
+ * @typedef {{ client?: string, preview?: string, signIn?: "unknown" }} Extra
+ */
+
+/**
+ * One check. `doctor --json` prints the checks in `checks`.
+ * @typedef {{ group: "machine" | "server" | "token" | "clients", status: "ok" | "fail" | "skip", message: string, next?: string } & Extra} Check
+ */
+
+/**
+ * Add one check. `message` and `next` are a text or a list of sentences.
+ * @typedef {(group: Check["group"], status: Check["status"], message: string | string[], next?: string | string[], extra?: Extra) => void} Add
+ */
+
+/**
+ * The object that `doctor --json` prints. `tools` is set only with --verbose and a token that works.
+ * @typedef {{ ok: boolean, server: string | null, checks: Check[], tools?: string[] }} DoctorResult
+ */
+
+/**
+ * A JSON-RPC message that the CLI sends. A notification has no `id`.
+ * @typedef {{ jsonrpc: string, id?: number, method: string, params?: object }} Message
+ */
+
 const PROTOCOL_VERSION = "2025-06-18";
 const TIMEOUT_MS = 15000;
 
@@ -36,19 +68,29 @@ export const STATUSES = [
   { status: "skip", mark: "--", meaning: "The CLI did not do the check, or found no client or no entry. A `next` is then an offer, not an error." },
 ];
 
+/**
+ * @param {Io} io
+ * @param {Options} opts
+ * @returns {Promise<number>}
+ */
 export async function doctor(io, opts) {
+  /** @type {Check[]} */
   const checks = [];
   // The sentences of each check, for the terminal. The result object holds one text for `message` and for `next`.
+  /** @type {{ message: string[], next: string[] }[]} */
   const layout = [];
   /**
    * `message` and `next` are a text or a list of sentences.
    * `extra` holds the keys that only --json shows: `client`, `preview` and `signIn`.
+   * Inside, both are `any`: for the compiler, the empty list has the type never[], which takes no text.
+   * @type {Add}
    */
-  const add = (group, status, message, next, extra) => {
-    const one = (text) => [].concat(text).join(" ");
+  const add = (group, status, /** @type {any} */ message, /** @type {any} */ next, extra) => {
+    const one = (/** @type {any} */ text) => [].concat(text).join(" ");
     checks.push({ group, status, message: one(message), ...(next ? { next: one(next) } : {}), ...extra });
     layout.push({ message: [].concat(message), next: [].concat(next || []) });
   };
+  /** @type {string[] | undefined} */
   let tools;
 
   let url;
@@ -78,6 +120,7 @@ export async function doctor(io, opts) {
 
   const ok = checks.every((c) => c.status !== "fail");
   if (opts.json) {
+    /** @type {DoctorResult} */
     const result = { ok, server: url || null, checks };
     if (opts.verbose && tools) result.tools = tools;
     io.stdout.write(redact(JSON.stringify(result, null, 2)) + "\n");
@@ -86,12 +129,17 @@ export async function doctor(io, opts) {
 
   const out = (text = "") => io.stdout.write(redact(text) + "\n");
   // A text that fits in 80 columns stays on one line. A longer text gets one line for each sentence, under the first one.
+  /**
+   * @param {string} start
+   * @param {string[]} sentences
+   */
   const lines = (start, sentences) => {
     const text = start + sentences.join(" ");
     out(text.length <= 80 ? text : start + sentences.join("\n" + " ".repeat(start.length)));
   };
   const mark = Object.fromEntries(STATUSES.map((s) => [s.status, s.mark.padEnd(4)]));
   out(`Taskade doctor${url ? ` (server: ${url})` : ""}`);
+  /** @type {string | null} */
   let group = null;
   checks.forEach((c, i) => {
     if (c.group !== group) {
@@ -115,6 +163,7 @@ export async function doctor(io, opts) {
   return ok ? 0 : 1;
 }
 
+/** @param {any} err */
 function describeError(err) {
   if (err?.name === "TimeoutError" || err?.name === "AbortError") return `no answer in ${TIMEOUT_MS / 1000} seconds`;
   const cause = err?.cause?.code || err?.cause?.message;
@@ -123,6 +172,7 @@ function describeError(err) {
   return cause ? `${message} (${cause})` : String(message || err);
 }
 
+/** @param {Response} res */
 async function readError(res) {
   const text = await res.text().catch(() => "");
   try {
@@ -135,7 +185,12 @@ async function readError(res) {
   return text.trim().slice(0, 200) || res.statusText || "no message";
 }
 
-/** Send one request. Every request of `doctor` goes through here, so each one names the CLI and has a time limit. */
+/**
+ * Send one request. Every request of `doctor` goes through here, so each one names the CLI and has a time limit.
+ * @param {string} target
+ * @param {string | undefined} version
+ * @param {RequestInit} init
+ */
 function request(target, version, { headers, ...init }) {
   return fetch(target, {
     ...init,
@@ -144,10 +199,16 @@ function request(target, version, { headers, ...init }) {
   });
 }
 
-/** Get a JSON object. The JSON value null, a list, a text or a number is an error. */
+/**
+ * Get a JSON object. The JSON value null, a list, a text or a number is an error.
+ * @param {string} target
+ * @param {string | undefined} version
+ * @returns {Promise<Record<string, unknown>>}
+ */
 async function getJson(target, version) {
   const res = await request(target, version, { headers: { Accept: "application/json" } });
   if (!res.ok) throw new Error(`${target} answered ${res.status}`);
+  /** @type {any} */
   let data;
   try {
     data = await res.json();
@@ -158,6 +219,10 @@ async function getJson(target, version) {
   return data;
 }
 
+/**
+ * @param {string | undefined} version
+ * @returns {Message}
+ */
 function initializeBody(version) {
   return {
     jsonrpc: "2.0",
@@ -171,6 +236,11 @@ function initializeBody(version) {
   };
 }
 
+/**
+ * @param {string} url
+ * @param {Add} add
+ * @param {Io} io
+ */
 async function checkServer(url, add, io) {
   const next = "Check your network, proxy, or firewall, then run doctor again.";
   let res;
@@ -264,10 +334,16 @@ async function checkServer(url, add, io) {
   add("server", "ok", `Authorization server: ${metaUrl}`);
 }
 
-/** Read the JSON-RPC answer with `id` from a JSON body or an event stream. */
+/**
+ * Read the JSON-RPC answer with `id` from a JSON body or an event stream.
+ * @param {Response} res
+ * @param {number} id
+ * @returns {Promise<any>}
+ */
 async function readAnswer(res, id) {
   const type = res.headers.get("content-type") || "";
   if (type.includes("text/event-stream")) {
+    // @ts-expect-error A response with no body ends in the `catch` of the caller, which adds the fail line.
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -291,7 +367,7 @@ async function readAnswer(res, id) {
         } catch {
           continue;
         }
-        const found = [].concat(message).find((m) => m && m.id === id);
+        const found = [].concat(message).find((/** @type {any} */ m) => m && m.id === id);
         if (found) {
           reader.cancel().catch(() => {});
           return found;
@@ -300,16 +376,29 @@ async function readAnswer(res, id) {
       if (done) throw new Error("the event stream ended with no answer");
     }
   }
+  /** @type {any} */
   const body = await res.json();
-  const found = [].concat(body).find((m) => m && m.id === id);
+  const found = [].concat(body).find((/** @type {any} */ m) => m && m.id === id);
   if (!found) throw new Error("the answer holds no JSON-RPC response");
   return found;
 }
 
+/**
+ * @param {string} url
+ * @param {string} token
+ * @param {Add} add
+ * @param {string | undefined} version
+ * @returns {Promise<string[] | undefined>}
+ */
 async function checkToken(url, token, add, version) {
+  /** @type {string | null} */
   let sessionId = null;
+  // The server names the version, so it can be each JSON value.
+  /** @type {any} */
   let protocol = null;
+  /** @param {Message} body */
   const post = (body) => {
+    /** @type {Record<string, string>} */
     const headers = {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
@@ -320,7 +409,12 @@ async function checkToken(url, token, add, version) {
     return request(url, version, { method: "POST", headers, body: JSON.stringify(body), redirect: "manual" });
   };
 
-  // Send one request and return its JSON-RPC answer, or null after a failed check.
+  /**
+   * Send one request and return its JSON-RPC answer, or null after a failed check.
+   * @param {Message} body
+   * @param {string} step
+   * @returns {Promise<any>}
+   */
   const call = async (body, step) => {
     let res;
     try {
@@ -409,7 +503,10 @@ async function checkToken(url, token, add, version) {
   return names;
 }
 
-/** How an entry gets access, what it points at or runs, and its address. The text holds no value of "env", which can be a token. */
+/**
+ * How an entry gets access, what it points at or runs, and its address. The text holds no value of "env", which can be a token.
+ * @param {any} entry
+ */
 function describeEntry(entry) {
   const target = entry.url || entry.serverUrl;
   if (!target && entry.command && typeof entry.command === "string") {
@@ -421,8 +518,15 @@ function describeEntry(entry) {
   return { access: sendsToken(entry) ? "token" : "sign-in", target: `points at ${target || "no url"}`, address: target };
 }
 
+/**
+ * @param {Io} io
+ * @param {Client} client
+ * @param {Add} addCheck
+ * @param {string} [url]
+ */
 function checkClient(io, client, addCheck, url) {
   // Each check of a client names it by its id, so that an agent does not read the name from the message.
+  /** @type {Add} */
   const add = (group, status, message, next, extra) => addCheck(group, status, message, next, { client: client.id, ...extra });
   if (!client.detect(io)) {
     add("clients", "skip", `${client.name}: not found on this machine.`);
@@ -483,6 +587,8 @@ function checkClient(io, client, addCheck, url) {
  * The query and a slash at the end do not matter, because a client signs in for the scheme, the host and the path.
  * It does not judge a URL with a variable such as ${API_URL}, because only the client can read it. It does not judge a
  * server on this machine, such as the HTTP mode of the local server: https://www.taskade.com/docs/mcp/local#http-sse-mode
+ * @param {any} address
+ * @param {string} right
  */
 function isWrongAddress(address, right) {
   if (!address || /\$\{/.test(address)) return false;
@@ -493,16 +599,25 @@ function isWrongAddress(address, right) {
     return true;
   }
   if (["localhost", "127.0.0.1", "[::1]"].includes(at.hostname)) return false;
+  /** @param {URL} url */
   const base = ({ origin, pathname }) => origin + pathname.replace(/\/$/, "");
   return ![right, DEFAULT_SERVER_URL].some((server) => base(new URL(server)) === base(at));
 }
 
-/** True when an entry sends a token. The case of a header name does not matter. */
+/**
+ * True when an entry sends a token. The case of a header name does not matter.
+ * @param {any} entry
+ */
 function sendsToken({ headers, bearer_token_env_var: variable }) {
   return Boolean(variable || Object.entries(headers || {}).some(([name, value]) => name.toLowerCase() === "authorization" && value));
 }
 
-/** The words of the `plug` command for one scope and one kind of access. */
+/**
+ * The words of the `plug` command for one scope and one kind of access.
+ * @param {Client} client
+ * @param {string | null} [label]
+ * @param {boolean} [usesToken]
+ */
 function plugWords(client, label, usesToken) {
   return ["plug", client.id, label === "project" && "--project", usesToken && "--token"].filter(Boolean);
 }
@@ -510,12 +625,20 @@ function plugWords(client, label, usesToken) {
 /**
  * The command for an agent: it shows the change as one JSON object, asks no question and changes nothing.
  * `next` holds the command for a person, which can ask a question in a terminal.
+ * @param {Client} client
+ * @param {string | null} [label]
+ * @param {boolean} [usesToken]
  */
 function previewStep(client, label, usesToken) {
   return [RUN_NO_QUESTION, ...plugWords(client, label, usesToken), "--json"].join(" ");
 }
 
-/** The command that replaces an entry in its own scope and keeps its kind of access. */
+/**
+ * The command that replaces an entry in its own scope and keeps its kind of access.
+ * @param {Client} client
+ * @param {string | null} label
+ * @param {boolean} usesToken
+ */
 function replaceStep(client, label, usesToken) {
   const plug = [RUN, ...plugWords(client, label, usesToken)].join(" ");
   // `plug` does not write the local scope of Claude Code, and an entry in that scope hides the entry that `plug` writes.

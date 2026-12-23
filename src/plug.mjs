@@ -22,6 +22,65 @@ import {
 import { JSON_RULE, deepEqual, lineDiff, mergedText, readConfig, writeConfig } from "./config-file.mjs";
 import { copyToClipboard, getEnv, homeDir, mask, runCommand, tildify, which } from "./system.mjs";
 
+/**
+ * @import { Options } from "./cli.mjs"
+ * @import { Client } from "./clients.mjs"
+ * @import { Io, RunResult } from "./system.mjs"
+ */
+
+/**
+ * The object that `plug --json` prints. README.md describes each key. `action` is null only before the result is known.
+ * @typedef {{
+ *   ok: boolean,
+ *   client: string | null,
+ *   action: "listed" | "preview" | "applied" | "already_connected" | "command_missing" | "manual" | "failed" | null,
+ *   changed: boolean,
+ *   error?: string,
+ *   clients?: { id: string, name: string, found: boolean }[],
+ *   file?: string,
+ *   backup?: string,
+ *   plugin?: string,
+ *   commands?: string[],
+ *   block?: object,
+ *   replaces?: boolean,
+ *   warning?: string,
+ *   apply?: string,
+ *   next?: string,
+ *   link?: string,
+ *   steps?: string[],
+ *   copied?: boolean,
+ *   firstPrompt?: string,
+ *   remove?: string,
+ * }} PlugResult
+ */
+
+/**
+ * What `plug` gives to each step: the input, and the functions that write a line or set the result.
+ * @typedef {{
+ *   io: Io,
+ *   opts: Options,
+ *   out: (text?: string) => void,
+ *   errorLine: (text: string) => void,
+ *   note: (fields: Partial<PlugResult>) => void,
+ *   end: (action: NonNullable<PlugResult["action"]>, fields?: Partial<PlugResult>) => number,
+ *   fail: (text: string, fields?: Partial<PlugResult>) => number,
+ * }} Base
+ */
+
+/**
+ * What `connect` adds for one client.
+ * @typedef {Base & {
+ *   client: Client,
+ *   url: string,
+ *   token: string | null,
+ *   mode: "print" | "yes" | "ask",
+ *   apply: string,
+ *   preview: () => number,
+ *   applied: (fields: Partial<PlugResult>) => number,
+ *   run: (bin: string, args: string[], options?: { capture?: boolean }) => Promise<RunResult>,
+ * }} Context
+ */
+
 const FIRST_PROMPT = "Show me what is in my Taskade workspace and what you can do for me.";
 
 /**
@@ -71,6 +130,7 @@ export const ACTIONS = [
 /**
  * Replace every Bearer value and every Taskade token in a text with its first 6 characters.
  * An entry of the local package keeps the token in "env", with no Bearer word.
+ * @param {unknown} text
  */
 export function redact(text) {
   return String(text)
@@ -78,7 +138,10 @@ export function redact(text) {
     .replace(/tskdp_[^\s"'\\…]+/gi, (secret) => mask(secret));
 }
 
-/** A file can hold a letter of a token as a \u escape. Decode such a line, so that redact finds the token. */
+/**
+ * A file can hold a letter of a token as a \u escape. Decode such a line, so that redact finds the token.
+ * @param {string} line
+ */
 function decodeToken(line) {
   const decoded = line.replace(/\\u00[3-7][\da-fA-F]/g, (escape) => JSON.parse(`"${escape}"`));
   return /tskdp_/i.test(decoded) ? decoded : line;
@@ -88,8 +151,14 @@ function decodeToken(line) {
  * Print the one object of `plug --json`. No string in it holds a full token. Each string goes through
  * `redact`, except the paths in `file` and `backup`. A program opens them, and `redact` cuts a path at a
  * folder such as "tskdp_demo". So in a path, only a complete token is masked: 20 or more letters or digits.
+ * @param {Io} io
+ * @param {PlugResult} result
  */
 export function printResult(io, result) {
+  /**
+   * @param {string} key
+   * @param {unknown} value
+   */
   const masked = (key, value) => {
     if (typeof value !== "string") return value;
     if (key !== "file" && key !== "backup") return redact(value);
@@ -98,6 +167,7 @@ export function printResult(io, result) {
   io.stdout.write(JSON.stringify(result, masked, 2) + "\n");
 }
 
+/** @param {unknown} value */
 function show(value) {
   return JSON.stringify(value, null, 2)
     .split("\n")
@@ -105,6 +175,10 @@ function show(value) {
     .join("\n");
 }
 
+/**
+ * @param {string} file
+ * @param {string[]} args
+ */
 function commandLine(file, args) {
   return [file, ...args].map((a) => (/^[\w\-.:/=@]+$/.test(a) ? a : `'${a.replace(/'/g, "'\\''")}'`)).join(" ");
 }
@@ -112,12 +186,17 @@ function commandLine(file, args) {
 /**
  * A text without "Next: " and with a capital letter, for the result object.
  * A list of sentences becomes one text. On the terminal, each sentence of such a list has its own line.
+ * @param {string | string[]} text
  */
 function sentence(text) {
+  // @ts-expect-error For the compiler, the empty list has the type never[], which takes no text.
   return [].concat(text).join(" ").replace(/^(?:Next: )?(.)/, (_, first) => first.toUpperCase());
 }
 
-/** The next step of a client that already has the server. The CLI cannot see if the user signed in. */
+/**
+ * The next step of a client that already has the server. The CLI cannot see if the user signed in.
+ * @param {string} next
+ */
 function signInAgain(next) {
   return next.replace("Next: ", "To sign in again: ");
 }
@@ -126,20 +205,28 @@ function signInAgain(next) {
  * Connect one client, or list the clients when `opts.client` is not set. Returns the exit code.
  * With --json, the text goes nowhere and stdout gets one object. `end` and `fail` set its `action`.
  * Only a declined question sets no `action`, and --json never asks.
+ * @param {Io} io
+ * @param {Options} opts
+ * @returns {Promise<number>}
  */
 export async function plug(io, opts) {
+  /** @type {PlugResult} */
   const result = { ok: true, client: null, action: null, changed: false };
+  /** @type {Base["note"]} */
   const note = (fields) => Object.assign(result, fields);
   const out = (text = "") => {
     if (!opts.json) io.stdout.write(redact(text) + "\n");
   };
+  /** @type {Base["errorLine"]} */
   const errorLine = (text) => {
     if (!opts.json) io.stderr.write(redact(text) + "\n");
   };
+  /** @type {Base["end"]} */
   const end = (action, fields) => {
     note({ action, ...fields });
     return 0;
   };
+  /** @type {Base["fail"]} */
   const fail = (text, fields) => {
     errorLine(text);
     note({ ok: false, action: "failed", ...fields, error: text });
@@ -157,6 +244,10 @@ export async function plug(io, opts) {
   return code;
 }
 
+/**
+ * @param {Base} base
+ * @returns {Promise<number>}
+ */
 async function connect(base) {
   const { io, opts, out, note, end, fail } = base;
   if (!opts.client) return listClients(base);
@@ -205,6 +296,7 @@ async function connect(base) {
     out(`Nothing changed. To apply it, run: ${apply}`);
     return end("preview", { apply });
   };
+  /** @type {Context["applied"]} */
   const applied = (fields) => {
     firstSteps(out, client);
     // The CLI removes nothing. `remove` tells how to remove the server from the scope of this change.
@@ -212,8 +304,10 @@ async function connect(base) {
     return end("applied", { changed: true, ...fields, remove, firstPrompt: FIRST_PROMPT });
   };
   // Some versions of a client print the header that they store, so hide the token in their output.
+  /** @type {Context["run"]} */
   const run = (bin, args, options) =>
     runCommand(io, bin, args, { ...options, toStderr: opts.json, filter: token ? redact : null });
+  /** @type {Context} */
   const ctx = { ...base, url, token, mode, apply, preview, applied, run, client };
 
   switch (client.id) {
@@ -249,11 +343,13 @@ async function connect(base) {
   }
 }
 
+/** @param {Base} base */
 function listClients({ io, out, end }) {
   const found = CLIENTS.filter((c) => c.detect(io));
   const missing = CLIENTS.filter((c) => !found.includes(c));
   // One client and its command on each line, so that a long name does not make a long line.
   const width = Math.max(...CLIENTS.map((c) => c.name.length));
+  /** @param {Client[]} clients */
   const list = (clients) => clients.forEach((c) => out(`  ${c.name.padEnd(width)}  ${RUN} plug ${c.id}`));
   if (found.length === 0) {
     out("No supported MCP client found on this machine. The CLI looked for:");
@@ -275,7 +371,13 @@ function listClients({ io, out, end }) {
   return end("listed", { clients: CLIENTS.map((c) => ({ id: c.id, name: c.name, found: found.includes(c) })) });
 }
 
-/** Print who can read the token. `place` is a file or the user profile of VS Code. Returns the same text for the result object. */
+/**
+ * Print who can read the token. `place` is a file or the user profile of VS Code. Returns the same text for the result object.
+ * @param {Context} ctx
+ * @param {string} place
+ * @param {boolean | undefined} isProject
+ * @param {string} [noun]
+ */
 function tokenWarning(ctx, place, isProject, noun = "the file") {
   const lines = [`${place} will hold your token.`, `Anyone who can read ${noun} can use your Taskade account.`];
   if (isProject) lines.push(`Do not commit ${place}. Add it to .gitignore.`);
@@ -283,7 +385,11 @@ function tokenWarning(ctx, place, isProject, noun = "the file") {
   return sentence(lines);
 }
 
-/** The last lines after a change, or after the steps of Claude Desktop: one prompt to try, and the Taskade skills. */
+/**
+ * The last lines after a change, or after the steps of Claude Desktop: one prompt to try, and the Taskade skills.
+ * @param {Base["out"]} out
+ * @param {Client} client
+ */
 function firstSteps(out, client) {
   out("Then try this prompt in your agent:");
   out(`  ${FIRST_PROMPT}`);
@@ -294,6 +400,10 @@ function firstSteps(out, client) {
 /**
  * The command of a client is not on PATH. Say that nothing changed, how to get the command, and what to run after that.
  * `next` goes to the result object. `step` is the line for the terminal when it differs from `next`.
+ * @param {Context} ctx
+ * @param {string} command
+ * @param {string} next
+ * @param {string} [step]
  */
 function commandMissing(ctx, command, next, step = next) {
   ctx.out(`The ${command} command is not on your PATH. Nothing changed.`);
@@ -302,6 +412,10 @@ function commandMissing(ctx, command, next, step = next) {
   return ctx.end("command_missing", { apply: ctx.apply, next });
 }
 
+/**
+ * @param {Context} ctx
+ * @param {string} question
+ */
 async function confirm(ctx, question) {
   if (ctx.mode === "yes") return true;
   const ok = await ctx.io.ask(`${question} [y/N] `);
@@ -311,6 +425,7 @@ async function confirm(ctx, question) {
 
 // Claude Code: its own command. The default scope is "user", so the server
 // works in every project. --project uses the "project" scope (.mcp.json).
+/** @param {Context} ctx */
 async function plugClaudeCode(ctx) {
   const { io, opts, out, errorLine, note, end, fail, run, url, token } = ctx;
   const scope = opts.project ? "project" : "user";
@@ -370,6 +485,7 @@ async function plugClaudeCode(ctx) {
   if (!(await confirm(ctx, existing ? "Replace the entry and run this command?" : "Run this command?"))) return 0;
 
   // A command can change the file and then fail, so compare the entry with the one before the run.
+  /** @param {number} code */
   const noteChange = (code) => {
     if (code === 0 || !deepEqual(readEntry(), existing)) note({ changed: true });
   };
@@ -394,6 +510,7 @@ async function plugClaudeCode(ctx) {
 
 // Codex: `codex mcp add` then `codex mcp login`. A new Codex starts the
 // sign-in inside `mcp add`. Then the CLI does not run `mcp login` again.
+/** @param {Context} ctx */
 async function plugCodex(ctx) {
   const { io, opts, out, note, end, fail, run, url, token } = ctx;
   if (opts.project) return fail("Codex has no --project option here. Codex keeps MCP servers in ~/.codex/config.toml.");
@@ -475,6 +592,7 @@ async function plugCodex(ctx) {
 }
 
 // VS Code without --project: its own command adds the server to the user profile.
+/** @param {Context} ctx */
 async function plugVsCodeUser(ctx) {
   const { io, out, note, fail, run, url, token } = ctx;
   const entry = { name: SERVER_NAME, ...expectedEntry("vscode", url, token) };
@@ -511,6 +629,7 @@ async function plugVsCodeUser(ctx) {
 // The link that opens the "Add custom connector" form of Claude with the server URL filled in:
 // https://claude.com/docs/connectors/building/directory-vs-custom#custom-connector-install-link
 // For an owner of an organization, Claude redirects this link to the same form in the organization settings.
+/** @param {string} url */
 function claudeConnectorLink(url) {
   const query = new URLSearchParams({ modal: "add-custom-connector", connectorName: "Taskade", connectorUrl: url });
   return `https://claude.ai/customize/connectors?${query}`;
@@ -519,6 +638,7 @@ function claudeConnectorLink(url) {
 // Claude Desktop keeps a remote server as a connector in the Claude account.
 // No supported file entry adds a remote server with sign-in, so the CLI gives
 // a link to the form and the steps for the app, and copies the link.
+/** @param {Context} ctx */
 async function plugClaudeDesktop(ctx) {
   const { io, opts, out, note, end, fail, url, mode, client } = ctx;
   if (opts.project) return fail("Claude Desktop has no project file.");
@@ -562,6 +682,10 @@ async function plugClaudeDesktop(ctx) {
 }
 
 // A client that reads a JSON file: merge one entry and keep everything else.
+/**
+ * @param {Context} ctx
+ * @param {{ file: string, key: string, next: string[] }} place
+ */
 async function plugJsonFile(ctx, { file, key, next }) {
   const { io, opts, out, errorLine, note, end, fail, url, token, client, mode } = ctx;
   const entry = expectedEntry(client.id, url, token);

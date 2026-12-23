@@ -9,26 +9,58 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 
-/** Read an environment variable without regard to case on Windows. */
+/**
+ * All input of the CLI. bin/cli.mjs fills it from `process`, and the tests give a temporary HOME and PATH.
+ * @typedef {{
+ *   env: Record<string, string | undefined>,
+ *   cwd: string,
+ *   platform: string,
+ *   interactive: boolean,
+ *   version?: string,
+ *   stdout: Output,
+ *   stderr: Output,
+ *   ask: (question: string) => Promise<boolean>,
+ * }} Io
+ * @typedef {{ write: (text: string) => unknown }} Output
+ * @typedef {(line: string) => string} Filter
+ * @typedef {{ code: number, out: string, error?: string }} RunResult
+ */
+
+/**
+ * Read an environment variable without regard to case on Windows.
+ * @param {Io["env"]} env
+ * @param {string} name
+ */
 export function getEnv(env, name) {
   if (env[name] !== undefined) return env[name];
   const key = Object.keys(env).find((k) => k.toUpperCase() === name.toUpperCase());
   return key === undefined ? undefined : env[key];
 }
 
-/** The home folder of the user. HOME on macOS and Linux, USERPROFILE on Windows. */
+/**
+ * The home folder of the user. HOME on macOS and Linux, USERPROFILE on Windows.
+ * @param {Io} io
+ */
 export function homeDir(io) {
   const value = io.platform === "win32" ? getEnv(io.env, "USERPROFILE") : getEnv(io.env, "HOME");
   return value || homedir();
 }
 
-/** Show a path with ~ for the home folder. */
+/**
+ * Show a path with ~ for the home folder.
+ * @param {Io} io
+ * @param {string} file
+ */
 export function tildify(io, file) {
   const home = homeDir(io);
   return file.startsWith(home + (io.platform === "win32" ? "\\" : "/")) ? "~" + file.slice(home.length) : file;
 }
 
-/** Find a command on PATH. Returns the full path, or null. */
+/**
+ * Find a command on PATH. Returns the full path, or null.
+ * @param {Io} io
+ * @param {string} name
+ */
 export function which(io, name) {
   const dirs = (getEnv(io.env, "PATH") || "").split(io.platform === "win32" ? ";" : delimiter).filter(Boolean);
   const exts =
@@ -46,6 +78,7 @@ export function which(io, name) {
   return null;
 }
 
+/** @param {string} file */
 export function exists(file) {
   return existsSync(file);
 }
@@ -53,6 +86,7 @@ export function exists(file) {
 // cmd.exe gives a special meaning to these characters even inside quotes.
 const CMD_UNSAFE = /[%^&|<>!\r\n]/;
 
+/** @param {string} arg */
 function quoteForCmd(arg) {
   if (/^[\w\-.:/=@]+$/.test(arg)) return arg;
   return '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1") + '"';
@@ -64,10 +98,16 @@ function quoteForCmd(arg) {
  * The captured text is also shown to the user as it arrives.
  * `toStderr` sends the stdout of the command to our stderr (file descriptor 2).
  * `filter` changes each line of stdout and stderr before it is shown, to hide a secret.
+ * @param {Io} io
+ * @param {string} file
+ * @param {string[]} args
+ * @param {{ capture?: boolean, toStderr?: boolean, filter?: Filter | null }} [options]
+ * @returns {Promise<RunResult>}
  */
 export function runCommand(io, file, args, { capture = false, toStderr = false, filter = null } = {}) {
   return new Promise((resolve) => {
     let child;
+    /** @type {import("node:child_process").StdioOptions} */
     const stdio = ["inherit", capture || filter ? "pipe" : toStderr ? 2 : "inherit", filter ? "pipe" : "inherit"];
     // Windows runs a .cmd or .bat file only through cmd.exe.
     if (io.platform === "win32" && /\.(cmd|bat)$/i.test(file)) {
@@ -92,7 +132,12 @@ export function runCommand(io, file, args, { capture = false, toStderr = false, 
   });
 }
 
-/** Write the output of a child to `target` as it arrives, through `filter` when there is one. */
+/**
+ * Write the output of a child to `target` as it arrives, through `filter` when there is one.
+ * @param {import("node:stream").Readable} stream
+ * @param {Output} target
+ * @param {Filter | null} filter
+ */
 function showOutput(stream, target, filter) {
   stream.setEncoding("utf8");
   if (!filter) {
@@ -100,6 +145,7 @@ function showOutput(stream, target, filter) {
     return;
   }
   // A chunk can end inside a secret, so hold the last line until it is complete.
+  /** @type {string | undefined} */
   let rest = "";
   stream.on("data", (chunk) => {
     const lines = (rest + chunk).split("\n");
@@ -111,8 +157,13 @@ function showOutput(stream, target, filter) {
   });
 }
 
-/** Copy text to the clipboard. Returns the name of the command, or null. */
+/**
+ * Copy text to the clipboard. Returns the name of the command, or null.
+ * @param {Io} io
+ * @param {string} text
+ */
 export async function copyToClipboard(io, text) {
+  /** @type {[string, string[]][]} */
   const candidates =
     io.platform === "darwin"
       ? [["pbcopy", []]]
@@ -145,7 +196,11 @@ export async function copyToClipboard(io, text) {
   return null;
 }
 
-/** Ask a yes or no question on the terminal. Only "y" or "yes" is a yes. */
+/**
+ * Ask a yes or no question on the terminal. Only "y" or "yes" is a yes.
+ * @param {string} question
+ * @returns {Promise<boolean>}
+ */
 export function askOnTerminal(question, input = process.stdin, output = process.stderr) {
   return new Promise((resolve) => {
     const rl = createInterface({ input, output });
@@ -158,7 +213,10 @@ export function askOnTerminal(question, input = process.stdin, output = process.
   });
 }
 
-/** Show the first 6 characters of a secret and an ellipsis. */
+/**
+ * Show the first 6 characters of a secret and an ellipsis.
+ * @param {string} secret
+ */
 export function mask(secret) {
   return secret.slice(0, 6) + "…";
 }

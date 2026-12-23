@@ -11,7 +11,22 @@ const BOM = "\uFEFF";
 /** What JSON.parse accepts. Some clients also read a file with comments, so the file can work in the client. */
 export const JSON_RULE = "The CLI reads only JSON with no comment and no trailing comma.";
 
-/** JSON.parse rejects a byte order mark, which some Windows editors put at the start of a file. */
+/**
+ * What `readConfig` returns. Without `error`, `data` and `text` are set. With `error`, `text` is set when the file was read.
+ * The type cannot say this, so both are loose. `syntax` is true when JSON.parse refused the text.
+ * @typedef {{ exists: boolean, data?: any, text?: any, error?: string, syntax?: boolean }} Config
+ */
+
+/**
+ * The place of a JSON value in a text. Only an object or an array has `members`. The type says that each value
+ * has them, because `editInPlace` reads them only where `readConfig` found an object.
+ * @typedef {{ start: number, end: number, members: { key: string, value: Span }[] }} Span
+ */
+
+/**
+ * JSON.parse rejects a byte order mark, which some Windows editors put at the start of a file.
+ * @param {string} text
+ */
 function stripBom(text) {
   return text.startsWith(BOM) ? text.slice(1) : text;
 }
@@ -20,6 +35,9 @@ function stripBom(text) {
  * Read a JSON config file.
  * Returns { exists, data, text, error, syntax }. `error` is set when the file exists
  * but is not a JSON object, or when `key` is not an object. `syntax` is true when JSON.parse refused the text.
+ * @param {string} file
+ * @param {string} [key]
+ * @returns {Config}
  */
 export function readConfig(file, key) {
   let text;
@@ -39,6 +57,7 @@ export function readConfig(file, key) {
   if (data === null || typeof data !== "object" || Array.isArray(data)) {
     return { exists: true, text, error: "the file does not hold a JSON object" };
   }
+  // @ts-expect-error With no `key`, this line reads the key "undefined", which a file has only by accident.
   const servers = data[key];
   if (servers !== undefined && (servers === null || typeof servers !== "object" || Array.isArray(servers))) {
     return { exists: true, text, error: `"${key}" in the file is not a JSON object` };
@@ -46,10 +65,18 @@ export function readConfig(file, key) {
   return { exists: true, data, text };
 }
 
+/**
+ * @param {unknown} a
+ * @param {unknown} b
+ */
 export function deepEqual(a, b) {
   return JSON.stringify(sortKeys(a)) === JSON.stringify(sortKeys(b));
 }
 
+/**
+ * @param {any} value
+ * @returns {unknown}
+ */
 function sortKeys(value) {
   if (Array.isArray(value)) return value.map(sortKeys);
   if (value && typeof value === "object") {
@@ -62,7 +89,10 @@ function sortKeys(value) {
   return value;
 }
 
-/** The indent of the file: the whitespace of its first indented line, or 2 spaces. */
+/**
+ * The indent of the file: the whitespace of its first indented line, or 2 spaces.
+ * @param {string} text
+ */
 function detectIndent(text) {
   const match = /^([ \t]+)\S/m.exec(text);
   return match ? match[1] : "  ";
@@ -73,6 +103,11 @@ function detectIndent(text) {
  * It changes only the text of that one entry, so the rest of the file keeps
  * its format. If that edit does not give the expected data, it writes the
  * whole file again with JSON.stringify.
+ * @param {Config} config
+ * @param {string} key
+ * @param {string} name
+ * @param {unknown} entry
+ * @returns {string}
  */
 export function mergedText(config, key, name, entry) {
   const data = config.data;
@@ -89,7 +124,11 @@ export function mergedText(config, key, name, entry) {
   return bom + JSON.stringify(next, null, detectIndent(config.text)) + newline;
 }
 
-/** Parse valid JSON text into spans: each object holds its members with their positions. */
+/**
+ * Parse valid JSON text into spans: each object holds its members with their positions.
+ * @param {string} text
+ * @returns {Span}
+ */
 function parseSpans(text) {
   let i = 0;
   const skip = () => {
@@ -101,11 +140,13 @@ function parseSpans(text) {
     i++;
     return { start, end: i };
   };
+  /** @returns {any} */
   const value = () => {
     skip();
     const start = i;
     if (text[i] === "{" || text[i] === "[") {
       const object = text[i] === "{";
+      /** @type {Span["members"]} */
       const members = [];
       i++;
       skip();
@@ -131,17 +172,35 @@ function parseSpans(text) {
   return value();
 }
 
+/**
+ * @param {string} text
+ * @param {number} pos
+ */
 function lineIndent(text, pos) {
   const lineStart = text.lastIndexOf("\n", pos - 1) + 1;
+  // @ts-expect-error This pattern matches each text, so `exec` never returns null.
   return /^[ \t]*/.exec(text.slice(lineStart))[0];
 }
 
-/** Indent every line after the first of a JSON text. */
+/**
+ * Indent every line after the first of a JSON text.
+ * @param {string} json
+ * @param {string} indent
+ * @param {string} eol
+ */
 function reindent(json, indent, eol) {
   return json.replace(/\n/g, eol + indent);
 }
 
-/** Insert `"name": value` as the last member of the object at `span`. */
+/**
+ * Insert `"name": value` as the last member of the object at `span`.
+ * @param {string} text
+ * @param {Span} span
+ * @param {string} name
+ * @param {unknown} value
+ * @param {string} unit
+ * @param {string} eol
+ */
 function insertMember(text, span, name, value, unit, eol) {
   const outer = lineIndent(text, span.end - 1);
   const inner = span.members.length ? lineIndent(text, span.members[0].value.start) : outer + unit;
@@ -152,6 +211,12 @@ function insertMember(text, span, name, value, unit, eol) {
   return `${text.slice(0, last)},${eol}${inner}${member}${text.slice(last)}`;
 }
 
+/**
+ * @param {string} text
+ * @param {string} key
+ * @param {string} name
+ * @param {unknown} entry
+ */
 function editInPlace(text, key, name, entry) {
   const root = parseSpans(text);
   const unit = detectIndent(text);
@@ -168,6 +233,8 @@ function editInPlace(text, key, name, entry) {
 /**
  * A line diff of two texts, with 2 lines of context around each change.
  * Lines that only the new text has start with "+", removed lines with "-".
+ * @param {string} oldText
+ * @param {string} newText
  */
 export function lineDiff(oldText, newText) {
   const a = oldText === "" ? [] : oldText.replace(/\r?\n$/, "").split(/\r?\n/);
@@ -179,6 +246,7 @@ export function lineDiff(oldText, newText) {
       lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
     }
   }
+  /** @type {[string, string][]} */
   const ops = [];
   let i = 0;
   let j = 0;
@@ -212,13 +280,17 @@ export function lineDiff(oldText, newText) {
   return lines.join("\n");
 }
 
-/** Never overwrite an older backup: add -2, -3 and on when the name is taken. */
+/**
+ * Never overwrite an older backup: add -2, -3 and on when the name is taken.
+ * @param {string} base
+ */
 function freeBackupPath(base) {
   let candidate = base;
   for (let n = 2; existsSync(candidate); n++) candidate = `${base}-${n}`;
   return candidate;
 }
 
+/** @param {Date} date */
 function timestamp(date) {
   return date.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
 }
@@ -228,6 +300,10 @@ function timestamp(date) {
  * temp file beside it, then renames the temp file over the file.
  * Keeps the mode of an existing file. A new file gets `newMode`.
  * Returns the path of the backup, or null for a new file.
+ * @param {string} file
+ * @param {string} text
+ * @param {{ newMode?: number, now?: Date }} [options]
+ * @returns {string | null}
  */
 export function writeConfig(file, text, { newMode = 0o644, now = new Date() } = {}) {
   let target = file;

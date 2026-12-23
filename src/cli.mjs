@@ -6,10 +6,30 @@ import { CLIENTS, CURSOR_NOTE, DEFAULT_SERVER_URL, RUN, RUN_NO_QUESTION, TOKEN_P
 import { STATUSES, doctor } from "./doctor.mjs";
 import { ACTIONS, plug, printResult, redact } from "./plug.mjs";
 
+/**
+ * @import { Io } from "./system.mjs"
+ */
+
+/**
+ * The options of the command line. `Options` adds the first word after `plug`.
+ * @typedef {{ yes?: boolean, print?: boolean, project?: boolean, token?: boolean, json?: boolean, verbose?: boolean, help?: boolean, version?: boolean }} Flags
+ * @typedef {Flags & { client?: string }} Options
+ */
+
+/**
+ * One option of the help. `lines` holds its text, one entry for each line.
+ * @typedef {{ name: string, aliases: string[], lines: string[] }} Option
+ */
+
 export const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
-/** Break a text into lines of `width` characters at most. */
+/**
+ * Break a text into lines of `width` characters at most.
+ * @param {string} text
+ * @param {number} width
+ */
 function wrap(text, width) {
+  /** @type {string[]} */
   const lines = [];
   for (const word of text.split(" ")) {
     const last = lines.length - 1;
@@ -98,7 +118,11 @@ const OTHER_OPTIONS = [
   { name: "--version", aliases: ["-v"], lines: ["Show the version."] },
 ];
 
-/** The environment variables. The text help shows the ones with `lines`. `help --json` shows all of them. */
+/**
+ * The environment variables. The text help shows the ones with `lines`. `help --json` shows all of them.
+ * Each one has `lines` or `summary`. The type cannot say this, so `lines` is loose.
+ * @type {{ name: string, lines?: any, summary?: string }[]}
+ */
 const ENVIRONMENT = [
   { name: "TASKADE_TOKEN", lines: ["A personal access token, for --token and for doctor.", `Create one at ${TOKEN_PAGE}`] },
   { name: "TASKADE_MCP_URL", lines: ["Another server URL, for tests. https:// only, except", "for localhost and 127.0.0.1."] },
@@ -117,10 +141,16 @@ const DOCS = {
   readme: "https://github.com/taskade/cli/blob/main/README.md",
 };
 
-/** The key of an option in `opts`: "--yes" gives "yes". */
+/**
+ * The key of an option in `opts`: "--yes" gives "yes". The type cannot say that this text is a key of `Flags`.
+ * @param {Option} option
+ * @returns {any}
+ */
 const flagKey = (option) => option.name.slice(2);
 const ALL_OPTIONS = [...COMMANDS.flatMap((c) => c.options), ...OTHER_OPTIONS];
+/** @type {Record<string, keyof Flags>} */
 const FLAGS = Object.fromEntries(ALL_OPTIONS.flatMap((o) => [o.name, ...o.aliases].map((word) => [word, flagKey(o)])));
+/** @type {Record<string, string[]>} */
 const COMMAND_FLAGS = Object.fromEntries(COMMANDS.filter((c) => c.name !== "help").map((c) => [c.name, c.options.map(flagKey)]));
 const ALIASES = Object.fromEntries(COMMANDS.flatMap((c) => c.aliases.map((alias) => [alias, c.name])));
 
@@ -128,7 +158,12 @@ const TOKEN_REFUSAL =
   "Never pass a token on the command line. It stays in your shell history.\n" +
   "Set the environment variable TASKADE_TOKEN, then add --token.";
 
-/** The lines of one entry of the help: a name in a column of `width` characters, then its text. */
+/**
+ * The lines of one entry of the help: a name in a column of `width` characters, then its text.
+ * @param {string} name
+ * @param {string[]} lines
+ * @param {number} width
+ */
 function entry(name, lines, width) {
   return lines.map((line, i) => `  ${(i ? "" : name).padEnd(width)}${line}`);
 }
@@ -139,6 +174,10 @@ export function helpText() {
     entry(c.name + (c.args ? ` ${c.args}` : ""), [...c.lines, ...(c.aliases.length ? [`Alias: ${c.aliases.join(", ")}`] : [])], 16),
   );
   // An option shows its long name and its short names. The line of the command gives the one option of help.
+  /**
+   * @param {Option[]} list
+   * @param {number} width
+   */
   const options = (list, width) => list.flatMap((o) => entry([o.name, ...o.aliases].join(", "), o.lines, width));
   const sections = COMMANDS.filter((c) => c.name !== "help").map((c) => `${c.name.toUpperCase()} OPTIONS\n${options(c.options, 12).join("\n")}`);
   const others = options(OTHER_OPTIONS, 16);
@@ -177,6 +216,7 @@ Most people need no CLI. Paste this into your agent:
  * The help as one object, for an agent or a script: `help --json` prints it.
  * It comes from the lists that the text help, the parser, `plug` and `doctor` use.
  * `server` is the server URL in use, or null when TASKADE_MCP_URL is not valid.
+ * @param {Io} io
  */
 export function helpObject(io) {
   let server = null;
@@ -185,6 +225,7 @@ export function helpObject(io) {
   } catch {
     // `plug` and `doctor` give the error.
   }
+  /** @param {Option} o */
   const option = (o) => ({ name: o.name, aliases: o.aliases, summary: o.lines.join(" ") });
   return {
     name: "@taskade/cli",
@@ -223,9 +264,12 @@ export function helpObject(io) {
 /**
  * Split the arguments into options and words. `error` is about the first wrong argument.
  * The rest is still read, so that `main` knows the command and sees --json.
+ * @param {string[]} argv
  */
 export function parseArgs(argv) {
+  /** @type {Flags} */
   const opts = {};
+  /** @type {string[]} */
   const positionals = [];
   let error;
   for (const arg of argv) {
@@ -246,6 +290,9 @@ export function parseArgs(argv) {
  * Run the CLI. `io` holds: env, cwd, platform, interactive, version,
  * stdout and stderr (objects with a write method), and ask (question -> Promise<boolean>).
  * Returns the exit code.
+ * @param {string[]} argv
+ * @param {Io} io
+ * @returns {Promise<number>}
  */
 export async function main(argv, io) {
   io = { version: VERSION, ...io };
@@ -253,6 +300,7 @@ export async function main(argv, io) {
   const [command, ...rest] = positionals;
   const name = ALIASES[command] || command;
   // `plug --json` gives one object on stdout for a wrong argument too. `next` names the step of an agent.
+  /** @param {string} text */
   const refuse = (text) => {
     if (name === "plug" && opts.json) {
       const client = findClient(rest[0])?.id ?? null;
