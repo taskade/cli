@@ -18,7 +18,8 @@ The clients are `claude-code` (alias `claude`), `codex`, `cursor`, `vscode` (ali
 - Write `npx -y @taskade/cli`. Without `-y`, `npx` can ask a question before it downloads the CLI, and wait for the answer.
 - Run `plug <client> --print` first. It shows the change and changes nothing. Without `--print` or `--yes`, `plug <client>` can also ask a question in a terminal and wait.
 - Add `--yes` only after the user agrees to the change. `--yes` asks no question.
-- `plug codex --yes` also starts the browser sign-in and waits for the user.
+- When `plug codex --yes` adds the server without `--token`, it also starts the browser sign-in and waits for the user.
+- `plug` starts no sign-in for `claude-code`, `cursor` and `vscode`. After the change, the last line of the output gives the next step. Tell it to the user.
 - `plug claude-desktop` cannot add the server. It prints 3 steps. Give them to the user.
 - The sign-in opens in the browser of the user and needs no token. For a machine with no browser, ask the user to set `TASKADE_TOKEN`, then add `--token`.
 - Never put a token on the command line. The CLI refuses it.
