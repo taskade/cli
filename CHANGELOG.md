@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.5
+
+An agent reads a stable name for each failure and for each check, and not a sentence. The text output does not change. Each JSON object keeps each key.
+
+### Added
+
+- Each `failed` result of `plug --json` has `reason`, a stable name for the cause, for example `unknown_client` or `config_unreadable`. Each `failed` result has `next` too. Some causes had none, for example a failed client command and a wrong `TASKADE_MCP_URL`. Causes with the same next step have one `reason`. `help --json` lists the names in `reasons`.
+- Each check of `doctor --json` has `id`, a stable name for what the CLI checked or found, for example `wrong_address` or `entry_missing`. `help --json` lists the names in `checkIds`. The text output did not change.
+- `README.md` and `AGENTS.md` hold the table of each `reason` and of each `id`. The names are a contract like `action`: a later version can add a name, and it does not rename one.
+
 ## 0.3.4
 
 In a terminal, an AI agent gets no question. A person in a terminal sees the same text and the same question as before. Each JSON object keeps each key.

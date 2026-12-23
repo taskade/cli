@@ -72,7 +72,7 @@ test("doctor fails for an entry with another address, and gives both addresses a
     const next = "npx @taskade/cli plug cursor";
     const json = await runCli(box, DOCTOR, { TASKADE_MCP_URL: url });
     const preview = "npx -y @taskade/cli plug cursor --json";
-    assert.deepEqual(entryChecks(json), [{ group: "clients", status: "fail", message, next, client: "cursor", preview }]);
+    assert.deepEqual(entryChecks(json), [{ group: "clients", id: "wrong_address", status: "fail", message, next, client: "cursor", preview }]);
     const text = await runCli(box, ["doctor"], { TASKADE_MCP_URL: url });
     assert.ok(text.stdout.includes(`\nfail  ${message}\n      Next: ${next}\n`), text.stdout);
     assert.doesNotMatch(text.stdout, /Every check passed/);

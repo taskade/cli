@@ -49,6 +49,7 @@ export const DEFAULT_SERVER_URL = "https://www.taskade.com/mcp";
 export const RUN = "npx @taskade/cli";
 export const RUN_NO_QUESTION = "npx -y @taskade/cli";
 export const TOKEN_PAGE = "https://www.taskade.com/settings/api";
+export const ISSUES_PAGE = "https://github.com/taskade/cli/issues";
 
 /**
  * The server URL: TASKADE_MCP_URL, or the hosted Taskade server.

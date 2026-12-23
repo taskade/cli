@@ -36,13 +36,20 @@ import { getEnv, tildify } from "./system.mjs";
  */
 
 /**
+ * What a check found. `CHECK_IDS` describes each one.
+ * @typedef {"node_version" | "server_url" | "server_unreachable" | "server_answer" | "sign_in_metadata" | "authorization_server"
+ *   | "token_unusable" | "token_refused" | "access_refused" | "token_check"
+ *   | "client_not_found" | "entry_unknown" | "config_unreadable" | "wrong_address" | "entry_found" | "entry_missing"} CheckId
+ */
+
+/**
  * One check. `doctor --json` prints the checks in `checks`.
- * @typedef {{ group: "machine" | "server" | "token" | "clients", status: "ok" | "fail" | "skip", message: string, next?: string } & Extra} Check
+ * @typedef {{ group: "machine" | "server" | "token" | "clients", id: CheckId, status: "ok" | "fail" | "skip", message: string, next?: string } & Extra} Check
  */
 
 /**
  * Add one check. `message` and `next` are a text or a list of sentences.
- * @typedef {(group: Check["group"], status: Check["status"], message: string | string[], next?: string | string[], extra?: Extra) => void} Add
+ * @typedef {(group: Check["group"], id: CheckId, status: Check["status"], message: string | string[], next?: string | string[], extra?: Extra) => void} Add
  */
 
 /**
@@ -69,6 +76,30 @@ export const STATUSES = [
 ];
 
 /**
+ * Each `id` of a check, with its groups and the statuses that it can have. An agent reads `id` and `status`, and not the text.
+ * `help --json` prints this list, and AGENTS.md holds the same rows. A name is public, so never rename one.
+ * @type {{ id: CheckId, groups: Check["group"][], statuses: Check["status"][], meaning: string }[]}
+ */
+export const CHECK_IDS = [
+  { id: "node_version", groups: ["machine"], statuses: ["ok", "fail"], meaning: "The version of Node.js." },
+  { id: "server_url", groups: ["server"], statuses: ["fail"], meaning: "`TASKADE_MCP_URL` is not a URL that the CLI accepts." },
+  { id: "server_unreachable", groups: ["server", "token"], statuses: ["fail"], meaning: "The CLI got no answer from the server. The network can be the cause." },
+  { id: "server_answer", groups: ["server"], statuses: ["ok", "fail"], meaning: "The answer of the server to a request with no sign-in." },
+  { id: "sign_in_metadata", groups: ["server"], statuses: ["ok", "fail"], meaning: "The sign-in metadata of the server." },
+  { id: "authorization_server", groups: ["server"], statuses: ["ok", "fail"], meaning: "The metadata of the authorization server." },
+  { id: "token_unusable", groups: ["token"], statuses: ["skip", "fail"], meaning: "`skip`: `TASKADE_TOKEN` is not set. `fail`: it holds a space or a line break." },
+  { id: "token_refused", groups: ["token"], statuses: ["fail"], meaning: "The server does not accept the token. The user needs a new one." },
+  { id: "access_refused", groups: ["token"], statuses: ["fail"], meaning: "The server accepts the token but gives no access or no tools. The email address or the plan can be the cause." },
+  { id: "token_check", groups: ["token"], statuses: ["ok", "fail"], meaning: "`ok`: the token works. `fail`: the server gave another error for a request with the token." },
+  { id: "client_not_found", groups: ["clients"], statuses: ["skip"], meaning: "The client is not on this machine." },
+  { id: "entry_unknown", groups: ["clients"], statuses: ["skip"], meaning: "The CLI cannot read the servers of this client. Ask the user to look in the client." },
+  { id: "config_unreadable", groups: ["clients"], statuses: ["fail"], meaning: "The CLI cannot read a config file of the client, or the file is not valid JSON." },
+  { id: "wrong_address", groups: ["clients"], statuses: ["fail"], meaning: "The `taskade` entry points at another address." },
+  { id: "entry_found", groups: ["clients"], statuses: ["ok"], meaning: "The `taskade` entry points at the server, or the CLI does not judge it, for example a local server. The CLI cannot see if the user signed in." },
+  { id: "entry_missing", groups: ["clients"], statuses: ["skip"], meaning: "The client is on this machine, and the CLI found no `taskade` entry." },
+];
+
+/**
  * @param {Io} io
  * @param {Options} opts
  * @returns {Promise<number>}
@@ -85,9 +116,9 @@ export async function doctor(io, opts) {
    * Inside, both are `any`: for the compiler, the empty list has the type never[], which takes no text.
    * @type {Add}
    */
-  const add = (group, status, /** @type {any} */ message, /** @type {any} */ next, extra) => {
+  const add = (group, id, status, /** @type {any} */ message, /** @type {any} */ next, extra) => {
     const one = (/** @type {any} */ text) => [].concat(text).join(" ");
-    checks.push({ group, status, message: one(message), ...(next ? { next: one(next) } : {}), ...extra });
+    checks.push({ group, id, status, message: one(message), ...(next ? { next: one(next) } : {}), ...extra });
     layout.push({ message: [].concat(message), next: [].concat(next || []) });
   };
   /** @type {string[] | undefined} */
@@ -97,20 +128,20 @@ export async function doctor(io, opts) {
   try {
     url = serverUrl(io);
   } catch (err) {
-    add("server", "fail", err.message, "Unset TASKADE_MCP_URL, or set it to an https:// URL.");
+    add("server", "server_url", "fail", err.message, "Unset TASKADE_MCP_URL, or set it to an https:// URL.");
   }
 
   const major = Number(process.versions.node.split(".")[0]);
-  if (major >= 18) add("machine", "ok", `Node.js ${process.version}. This CLI needs Node.js 18 or later.`);
-  else add("machine", "fail", `Node.js ${process.version} is too old.`, "Install Node.js 18 or later.");
+  if (major >= 18) add("machine", "node_version", "ok", `Node.js ${process.version}. This CLI needs Node.js 18 or later.`);
+  else add("machine", "node_version", "fail", `Node.js ${process.version} is too old.`, "Install Node.js 18 or later.");
 
   if (url) {
     await checkServer(url, add, io);
     const token = (getEnv(io.env, "TASKADE_TOKEN") || "").trim();
     if (!token) {
-      add("token", "skip", ["TASKADE_TOKEN is not set, so the token check is skipped.", "Clients that sign in need no token."]);
+      add("token", "token_unusable", "skip", ["TASKADE_TOKEN is not set, so the token check is skipped.", "Clients that sign in need no token."]);
     } else if (/\s/.test(token)) {
-      add("token", "fail", "TASKADE_TOKEN holds a space or a line break.", "Set TASKADE_TOKEN to the token only.");
+      add("token", "token_unusable", "fail", "TASKADE_TOKEN holds a space or a line break.", "Set TASKADE_TOKEN to the token only.");
     } else {
       tools = await checkToken(url, token, add, io.version);
     }
@@ -252,7 +283,7 @@ async function checkServer(url, add, io) {
       redirect: "manual",
     });
   } catch (err) {
-    add("server", "fail", `Cannot reach ${url}: ${describeError(err)}.`, next);
+    add("server", "server_unreachable", "fail", `Cannot reach ${url}: ${describeError(err)}.`, next);
     return;
   }
   await res.body?.cancel().catch(() => {});
@@ -261,6 +292,7 @@ async function checkServer(url, add, io) {
   if (res.status !== 401 || !match) {
     add(
       "server",
+      "server_answer",
       "fail",
       [
         "Without sign-in the server must answer 401 and name its sign-in metadata.",
@@ -270,36 +302,37 @@ async function checkServer(url, add, io) {
     );
     return;
   }
-  add("server", "ok", ["The server answers.", "Without sign-in it returns 401 and names its sign-in metadata."]);
+  add("server", "server_answer", "ok", ["The server answers.", "Without sign-in it returns 401 and names its sign-in metadata."]);
 
   let resource;
   try {
     resource = await getJson(match[1], io.version);
   } catch (err) {
-    add("server", "fail", `Cannot read the sign-in metadata: ${describeError(err)}.`, next);
+    add("server", "sign_in_metadata", "fail", `Cannot read the sign-in metadata: ${describeError(err)}.`, next);
     return;
   }
   const servers = resource.authorization_servers;
   if (typeof resource.resource !== "string" || !Array.isArray(servers) || typeof servers[0] !== "string") {
-    add("server", "fail", `The sign-in metadata at ${match[1]} lacks "resource" or "authorization_servers".`);
+    add("server", "sign_in_metadata", "fail", `The sign-in metadata at ${match[1]} lacks "resource" or "authorization_servers".`);
     return;
   }
   if (resource.resource.replace(/\/$/, "") !== url.replace(/\/$/, "")) {
     add(
       "server",
+      "sign_in_metadata",
       "fail",
       [`The sign-in metadata names ${resource.resource}, not ${url}.`, "Clients refuse to sign in for it."],
       "Use the URL that the metadata names.",
     );
     return;
   }
-  add("server", "ok", `Sign-in metadata: ${match[1]}`);
+  add("server", "sign_in_metadata", "ok", `Sign-in metadata: ${match[1]}`);
 
   let issuer;
   try {
     issuer = new URL(servers[0]);
   } catch {
-    add("server", "fail", `The sign-in metadata at ${match[1]} has an invalid authorization_servers URL: ${servers[0]}.`);
+    add("server", "sign_in_metadata", "fail", `The sign-in metadata at ${match[1]} has an invalid authorization_servers URL: ${servers[0]}.`);
     return;
   }
   const suffix = issuer.pathname === "/" ? "" : issuer.pathname.replace(/\/+$/, "");
@@ -320,7 +353,7 @@ async function checkServer(url, add, io) {
     }
   }
   if (!meta) {
-    add("server", "fail", `Cannot read the authorization server metadata of ${servers[0]}.`, next);
+    add("server", "authorization_server", "fail", `Cannot read the authorization server metadata of ${servers[0]}.`, next);
     return;
   }
   const missing = ["issuer", "authorization_endpoint", "token_endpoint"].filter((k) => typeof meta[k] !== "string");
@@ -328,10 +361,10 @@ async function checkServer(url, add, io) {
   if (!Array.isArray(methods) || !methods.includes("S256")) missing.push("code_challenge_methods_supported with S256");
   if (!meta.registration_endpoint && meta.client_id_metadata_document_supported !== true) missing.push("registration_endpoint");
   if (missing.length) {
-    add("server", "fail", `The authorization server metadata at ${metaUrl} lacks: ${missing.join(", ")}.`);
+    add("server", "authorization_server", "fail", `The authorization server metadata at ${metaUrl} lacks: ${missing.join(", ")}.`);
     return;
   }
-  add("server", "ok", `Authorization server: ${metaUrl}`);
+  add("server", "authorization_server", "ok", `Authorization server: ${metaUrl}`);
 }
 
 /**
@@ -420,16 +453,17 @@ async function checkToken(url, token, add, version) {
     try {
       res = await post(body);
     } catch (err) {
-      add("token", "fail", `Cannot reach the server for ${step}: ${describeError(err)}.`);
+      add("token", "server_unreachable", "fail", `Cannot reach the server for ${step}: ${describeError(err)}.`);
       return null;
     }
     if (res.status >= 300 && res.status < 400) {
-      add("token", "fail", [`The server answered ${step} with a redirect (${res.status}).`, "The CLI does not send the token on."]);
+      add("token", "token_check", "fail", [`The server answered ${step} with a redirect (${res.status}).`, "The CLI does not send the token on."]);
       return null;
     }
     if (res.status === 401) {
       add(
         "token",
+        "token_refused",
         "fail",
         `The server refused the token (401: ${await readError(res)}).`,
         `Create a new token at ${TOKEN_PAGE} and set TASKADE_TOKEN to it.`,
@@ -439,6 +473,7 @@ async function checkToken(url, token, add, version) {
     if (res.status === 403) {
       add(
         "token",
+        "access_refused",
         "fail",
         `The server accepted the token but refused access (403: ${await readError(res)}).`,
         [
@@ -450,7 +485,7 @@ async function checkToken(url, token, add, version) {
       return null;
     }
     if (!res.ok) {
-      add("token", "fail", `The server answered ${step} with ${res.status}: ${await readError(res)}.`);
+      add("token", "token_check", "fail", `The server answered ${step} with ${res.status}: ${await readError(res)}.`);
       return null;
     }
     if (body.id === undefined) {
@@ -462,11 +497,11 @@ async function checkToken(url, token, add, version) {
     try {
       answer = await readAnswer(res, body.id);
     } catch (err) {
-      add("token", "fail", `Cannot read the answer to ${step}: ${describeError(err)}.`);
+      add("token", "token_check", "fail", `Cannot read the answer to ${step}: ${describeError(err)}.`);
       return null;
     }
     if (answer.error) {
-      add("token", "fail", `The server refused ${step}: ${answer.error.message} (code ${answer.error.code}).`);
+      add("token", "token_check", "fail", `The server refused ${step}: ${answer.error.message} (code ${answer.error.code}).`);
       return null;
     }
     return answer;
@@ -493,13 +528,14 @@ async function checkToken(url, token, add, version) {
   if (names.length === 0) {
     add(
       "token",
+      "access_refused",
       "fail",
       "The token works, but the server lists no tools.",
       "On a Free workspace, verify your email address, then run doctor again.",
     );
     return undefined;
   }
-  add("token", "ok", "The token works and the server lists its tools.");
+  add("token", "token_check", "ok", "The token works and the server lists its tools.");
   return names;
 }
 
@@ -527,14 +563,15 @@ function describeEntry(entry) {
 function checkClient(io, client, addCheck, url) {
   // Each check of a client names it by its id, so that an agent does not read the name from the message.
   /** @type {Add} */
-  const add = (group, status, message, next, extra) => addCheck(group, status, message, next, { client: client.id, ...extra });
+  const add = (group, id, status, message, next, extra) => addCheck(group, id, status, message, next, { client: client.id, ...extra });
   if (!client.detect(io)) {
-    add("clients", "skip", `${client.name}: not found on this machine.`);
+    add("clients", "client_not_found", "skip", `${client.name}: not found on this machine.`);
     return;
   }
   if (client.id === "claude-desktop") {
     add(
       "clients",
+      "entry_unknown",
       "skip",
       [`${client.name}: installed.`, "Claude keeps connectors in your Claude account, so the CLI cannot read them."],
       "In Claude Desktop, open Customize, then Connectors, and look for Taskade.",
@@ -549,7 +586,7 @@ function checkClient(io, client, addCheck, url) {
   for (const p of broken) {
     // A client such as VS Code reads a file with comments. Only for another error, the client fails too.
     const why = p.syntax ? JSON_RULE : "The client cannot read it either.";
-    add("clients", "fail", `${client.name}: ${tildify(io, p.file)}: ${p.error}.`, ["Fix the file.", why]);
+    add("clients", "config_unreadable", "fail", `${client.name}: ${tildify(io, p.file)}: ${p.error}.`, ["Fix the file.", why]);
   }
   if (found.length) {
     // The CLI refuses some values of TASKADE_MCP_URL. Then there is no `url`, and the hosted address is the right one.
@@ -563,10 +600,10 @@ function checkClient(io, client, addCheck, url) {
         // `plug` does not write the local scope of Claude Code, and a wrong entry there hides the entry that `plug` writes.
         // So no `plug` command alone repairs that state, and the check has no preview. `next` gives both steps.
         const extra = p.label === "local" ? undefined : { preview: previewStep(client, p.label, usesToken) };
-        add("clients", "fail", `${text} and not at ${right}.`, replaceStep(client, p.label, usesToken), extra);
+        add("clients", "wrong_address", "fail", `${text} and not at ${right}.`, replaceStep(client, p.label, usesToken), extra);
       } else {
         // The entry is right, but only the client knows if the user signed in. An agent must not read "ok" as "signed in".
-        add("clients", "ok", `${text}.`, undefined, access === "sign-in" ? { signIn: "unknown" } : undefined);
+        add("clients", "entry_found", "ok", `${text}.`, undefined, access === "sign-in" ? { signIn: "unknown" } : undefined);
       }
     }
     return;
@@ -578,7 +615,7 @@ function checkClient(io, client, addCheck, url) {
   // The command in `next` writes the user scope. When the user file is not valid JSON, the first step is to repair that file,
   // and `plug` refuses such a file. So the check has no preview then.
   const extra = broken.some((p) => p.label === "user") ? undefined : { preview: previewStep(client) };
-  add("clients", "skip", message, `${RUN} plug ${client.id}`, extra);
+  add("clients", "entry_missing", "skip", message, `${RUN} plug ${client.id}`, extra);
 }
 
 /**

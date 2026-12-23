@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import {
   CLIENTS,
   CURSOR_NOTE,
+  ISSUES_PAGE,
   RUN,
   RUN_NO_QUESTION,
   SERVER_NAME,
@@ -29,6 +30,12 @@ import { agentVariable, copyToClipboard, getEnv, homeDir, mask, runCommand, tild
  */
 
 /**
+ * Why a run failed. `REASONS` describes each one.
+ * @typedef {"usage" | "token_in_command" | "unknown_client" | "not_supported" | "server_url" | "token_unusable" | "config_unreadable"
+ *   | "write_failed" | "client_command_failed" | "sign_in_failed" | "unexpected"} Reason
+ */
+
+/**
  * The object that `plug --json` prints. README.md describes each key. `action` is null only before the result is known.
  * @typedef {{
  *   ok: boolean,
@@ -36,6 +43,7 @@ import { agentVariable, copyToClipboard, getEnv, homeDir, mask, runCommand, tild
  *   action: "listed" | "preview" | "applied" | "already_connected" | "command_missing" | "manual" | "failed" | null,
  *   changed: boolean,
  *   version?: string,
+ *   reason?: Reason,
  *   error?: string,
  *   clients?: { id: string, name: string, found: boolean }[],
  *   file?: string,
@@ -64,7 +72,7 @@ import { agentVariable, copyToClipboard, getEnv, homeDir, mask, runCommand, tild
  *   errorLine: (text: string) => void,
  *   note: (fields: Partial<PlugResult>) => void,
  *   end: (action: NonNullable<PlugResult["action"]>, fields?: Partial<PlugResult>) => number,
- *   fail: (text: string, fields?: Partial<PlugResult>) => number,
+ *   fail: (reason: Reason, text: string, fields?: Partial<PlugResult>) => number,
  * }} Base
  */
 
@@ -123,8 +131,67 @@ export const ACTIONS = [
   {
     action: "failed",
     exitCode: 1,
-    meaning: "`error` tells you why.",
+    meaning: "`reason` names the cause, and `error` tells you why.",
     then: "When `changed` is true, a part of the change is in place. Do the `next` step when there is one.",
+  },
+];
+
+/**
+ * Each `reason` of a result with the `action` `failed`: the cause, and what an agent does next. The exit code is always 1.
+ * Causes with the same next step have one reason. `help --json` prints this list, and AGENTS.md holds the same rows.
+ * @type {{ reason: Reason, meaning: string, then: string }[]}
+ */
+export const REASONS = [
+  {
+    reason: "usage",
+    meaning: "The command line is wrong: a command, an option, the number of arguments, or `--print` with `--yes`.",
+    then: "Read `help --json`, then correct the command.",
+  },
+  {
+    reason: "token_in_command",
+    meaning: "The command line holds a token.",
+    then: "Ask the user to set `TASKADE_TOKEN`. Then add `--token`, with no token in the command.",
+  },
+  { reason: "unknown_client", meaning: "The CLI does not know the client.", then: "Pick an `id` from `clients` of `plug --json`." },
+  {
+    reason: "not_supported",
+    meaning: "The client does not take `--project` or `--token`.",
+    then: "Run the command without that option.",
+  },
+  {
+    reason: "server_url",
+    meaning: "`TASKADE_MCP_URL` is not a URL that the CLI accepts.",
+    then: "Ask the user to unset it, or to set it to an `https://` URL.",
+  },
+  {
+    reason: "token_unusable",
+    meaning: "`TASKADE_TOKEN` is not set, or it holds a space or a line break.",
+    then: "Ask the user to set it to the token only. Then run the same command again.",
+  },
+  {
+    reason: "config_unreadable",
+    meaning: "The CLI cannot read the config file, or the file is not valid JSON.",
+    then: "Fix the `file` with the user, or add the `block` to it by hand.",
+  },
+  {
+    reason: "write_failed",
+    meaning: "The CLI cannot write the config file.",
+    then: "Make sure that the user can write `file` and its folder. Then run the same command again.",
+  },
+  {
+    reason: "client_command_failed",
+    meaning: "The command of the client did not start, or it ended with an error.",
+    then: "Read `error` and the output of the command on stderr. Correct the cause, then do the `next` step.",
+  },
+  {
+    reason: "sign_in_failed",
+    meaning: "The client has the server, but the sign-in did not finish.",
+    then: "Tell the user to run the command in `next`.",
+  },
+  {
+    reason: "unexpected",
+    meaning: "The CLI has an error that it does not expect.",
+    then: "Run the same command again. If it fails again, open an issue with `error` and `version`.",
   },
 ];
 
@@ -228,9 +295,9 @@ export async function plug(io, opts) {
     return 0;
   };
   /** @type {Base["fail"]} */
-  const fail = (text, fields) => {
+  const fail = (reason, text, fields) => {
     errorLine(text);
-    note({ ok: false, action: "failed", ...fields, error: text });
+    note({ ok: false, action: "failed", reason, ...fields, error: text });
     return 1;
   };
 
@@ -239,7 +306,7 @@ export async function plug(io, opts) {
     code = await connect({ io, opts, out, errorLine, note, end, fail });
   } catch (err) {
     if (!opts.json) throw err;
-    code = fail(err.message);
+    code = fail("unexpected", err.message, { next: `Run the same command again. If it fails again, open an issue: ${ISSUES_PAGE}` });
   }
   if (opts.json) printResult(io, result);
   return code;
@@ -255,7 +322,7 @@ async function connect(base) {
 
   const client = findClient(opts.client);
   if (!client) {
-    return fail(`Unknown client: ${opts.client}\nKnown clients: ${CLIENTS.map((c) => c.id).join(", ")}\n${CURSOR_NOTE}`, {
+    return fail("unknown_client", `Unknown client: ${opts.client}\nKnown clients: ${CLIENTS.map((c) => c.id).join(", ")}\n${CURSOR_NOTE}`, {
       next: `To list the clients, run: ${RUN_NO_QUESTION} plug --json`,
     });
   }
@@ -265,17 +332,20 @@ async function connect(base) {
   try {
     url = serverUrl(io);
   } catch (err) {
-    return fail(err.message);
+    return fail("server_url", err.message, { next: "Ask the user to unset TASKADE_MCP_URL, or to set it to an https:// URL." });
   }
 
   let token = null;
   if (opts.token) {
     if (client.id === "claude-desktop") {
-      return fail("Claude Desktop signs in through your browser. It takes no token from this CLI.");
+      return fail("not_supported", "Claude Desktop signs in through your browser. It takes no token from this CLI.", {
+        next: "Run the command without --token.",
+      });
     }
     token = (getEnv(io.env, "TASKADE_TOKEN") || "").trim();
     if (!token) {
       return fail(
+        "token_unusable",
         "--token reads the token from TASKADE_TOKEN, and TASKADE_TOKEN is not set.\n" +
           `Create a token at ${TOKEN_PAGE}\n` +
           "Then set TASKADE_TOKEN to it, and run the command again.",
@@ -283,7 +353,7 @@ async function connect(base) {
       );
     }
     if (/\s/.test(token)) {
-      return fail("TASKADE_TOKEN holds a space or a line break. Set it to the token only.", {
+      return fail("token_unusable", "TASKADE_TOKEN holds a space or a line break. Set it to the token only.", {
         next: "Ask the user to set TASKADE_TOKEN to the token only. Then run the same command again.",
       });
     }
@@ -344,7 +414,7 @@ async function connect(base) {
     case "claude-desktop":
       return plugClaudeDesktop(ctx);
     default:
-      return fail(`Unknown client: ${opts.client}`);
+      return fail("unknown_client", `Unknown client: ${opts.client}`);
   }
 }
 
@@ -416,6 +486,9 @@ function commandMissing(ctx, command, next, step = next) {
   ctx.out(`Then run: ${ctx.apply}`);
   return ctx.end("command_missing", { apply: ctx.apply, next });
 }
+
+/** The next step after a failed client command, for the result object. The terminal already shows the output of the command. */
+const commandFailed = { next: "Read the output of the command on stderr and correct the cause. Then run the same command again." };
 
 /**
  * @param {Context} ctx
@@ -497,15 +570,15 @@ async function plugClaudeCode(ctx) {
   if (existing) {
     const removed = await run(bin, remove);
     noteChange(removed.code);
-    if (removed.code !== 0) return fail(`claude mcp remove failed (${removed.error || `exit code ${removed.code}`}).`);
+    if (removed.code !== 0) return fail("client_command_failed", `claude mcp remove failed (${removed.error || `exit code ${removed.code}`}).`, commandFailed);
   }
   const added = await run(bin, args);
   noteChange(added.code);
   if (added.code !== 0) {
     const text = `claude mcp add failed (${added.error || `exit code ${added.code}`}).`;
-    if (!existing) return fail(text);
+    if (!existing) return fail("client_command_failed", text, commandFailed);
     const next = `To add the new entry, run: ${ctx.apply}`;
-    const code = fail(`${text} The old taskade entry is already removed.`, { next });
+    const code = fail("client_command_failed", `${text} The old taskade entry is already removed.`, { next });
     errorLine(next);
     return code;
   }
@@ -518,7 +591,11 @@ async function plugClaudeCode(ctx) {
 /** @param {Context} ctx */
 async function plugCodex(ctx) {
   const { io, opts, out, note, end, fail, run, url, token } = ctx;
-  if (opts.project) return fail("Codex has no --project option here. Codex keeps MCP servers in ~/.codex/config.toml.");
+  if (opts.project) {
+    return fail("not_supported", "Codex has no --project option here. Codex keeps MCP servers in ~/.codex/config.toml.", {
+      next: "Run the command without --project.",
+    });
+  }
   const args = ["mcp", "add", SERVER_NAME, "--url", url];
   if (token) args.push("--bearer-token-env-var", "TASKADE_TOKEN");
   const login = ["mcp", "login", SERVER_NAME];
@@ -576,7 +653,7 @@ async function plugCodex(ctx) {
   if (!(await confirm(ctx, existing ? "Replace the entry and run these commands?" : "Run these commands?"))) return 0;
 
   const signInFailed = () =>
-    fail(`The sign-in did not finish. The server is added. Run this to sign in: ${commandLine("codex", login)}`, {
+    fail("sign_in_failed", `The sign-in did not finish. The server is added. Run this to sign in: ${commandLine("codex", login)}`, {
       next: `To sign in, run: ${commandLine("codex", login)}`,
     });
   const added = await run(bin, args, { capture: true });
@@ -585,7 +662,7 @@ async function plugCodex(ctx) {
   if (added.code === 0 || !deepEqual(now, existing)) note({ changed: true });
   if (added.code !== 0) {
     if (!token && deepEqual(now, expected)) return signInFailed();
-    return fail(`codex mcp add failed (${added.error || `exit code ${added.code}`}).`);
+    return fail("client_command_failed", `codex mcp add failed (${added.error || `exit code ${added.code}`}).`, commandFailed);
   }
   if (!token && !/logged in/i.test(added.out)) {
     const signedIn = await run(bin, login);
@@ -623,7 +700,7 @@ async function plugVsCodeUser(ctx) {
   if (ctx.mode === "print") return ctx.preview();
   if (!(await confirm(ctx, "Run this command?"))) return 0;
   const added = await run(bin, args);
-  if (added.code !== 0) return fail(`code --add-mcp failed (${added.error || `exit code ${added.code}`}).`);
+  if (added.code !== 0) return fail("client_command_failed", `code --add-mcp failed (${added.error || `exit code ${added.code}`}).`, commandFailed);
   const next = token
     ? "Open VS Code and use the Taskade tools in Copilot Chat agent mode."
     : "In VS Code, run MCP: List Servers, start taskade, and sign in when VS Code asks.";
@@ -646,7 +723,9 @@ function claudeConnectorLink(url) {
 /** @param {Context} ctx */
 async function plugClaudeDesktop(ctx) {
   const { io, opts, out, note, end, fail, url, mode, client } = ctx;
-  if (opts.project) return fail("Claude Desktop has no project file.");
+  if (opts.project) {
+    return fail("not_supported", "Claude Desktop has no project file.", { next: "Run the command without --project." });
+  }
   // redact does not find "Bearer <secret>" after the encoding, so mask the URL first. The clipboard gets the full link.
   const link = claudeConnectorLink(redact(url));
   // Each step is a list of sentences. On the terminal, each sentence has its own line.
@@ -702,7 +781,7 @@ async function plugJsonFile(ctx, { file, key, next }) {
   out(`${client.name} reads ${shown}.`);
   note({ file: resolve(io.cwd, file) });
   if (config.error) {
-    const code = fail(`${shown}: ${config.error}. Nothing changed.`, {
+    const code = fail("config_unreadable", `${shown}: ${config.error}. Nothing changed.`, {
       block,
       next: token ? "Fix the file, then run plug again." : "Fix the file, or add the block to it by hand.",
     });
@@ -756,7 +835,9 @@ async function plugJsonFile(ctx, { file, key, next }) {
   try {
     backup = writeConfig(file, text, { newMode: token ? 0o600 : 0o644 });
   } catch (err) {
-    return fail(`Cannot write ${shown}: ${err.message}. Nothing changed.`);
+    return fail("write_failed", `Cannot write ${shown}: ${err.message}. Nothing changed.`, {
+      next: "Make sure that you can write the file and its folder. Then run the same command again.",
+    });
   }
   out(`Wrote ${shown}.`);
   if (backup) out(`Backup: ${tildify(io, backup)}`);

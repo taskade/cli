@@ -431,6 +431,42 @@ function editJson(file, change) {
   writeFileSync(file, JSON.stringify(data));
 }
 
+test("doctor --json: each state gives its id and its status", async (t) => {
+  const box = sandbox(t);
+  const good = await fakeMcpServer(t);
+  const checks = async (env) => JSON.parse((await runCli(box, ["doctor", "--json"], { TASKADE_MCP_URL: good.url, ...env })).stdout).checks;
+  const ids = async (group, env) => (await checks(env)).filter((c) => c.group === group).map((c) => `${c.id} ${c.status}`);
+  assert.deepEqual(await ids("machine"), ["node_version ok"]);
+  assert.deepEqual(await ids("server"), ["server_answer ok", "sign_in_metadata ok", "authorization_server ok"]);
+  assert.deepEqual(await ids("server", { TASKADE_MCP_URL: "http://example.com/mcp" }), ["server_url fail"]);
+  const down = await downUrl();
+  assert.deepEqual(await ids("server", { TASKADE_MCP_URL: down }), ["server_unreachable fail"]);
+  assert.deepEqual(await ids("token", { TASKADE_MCP_URL: down, TASKADE_TOKEN: GOOD }), ["server_unreachable fail"]);
+  assert.deepEqual(await ids("server", { TASKADE_MCP_URL: good.url.replace("/mcp", "/nothing") }), ["server_answer fail"]);
+  assert.deepEqual(await ids("token"), ["token_unusable skip"]);
+  assert.deepEqual(await ids("token", { TASKADE_TOKEN: "one two" }), ["token_unusable fail"]);
+  assert.deepEqual(await ids("token", { TASKADE_TOKEN: GOOD }), ["token_check ok"]);
+  assert.deepEqual(await ids("token", { TASKADE_TOKEN: BAD }), ["token_refused fail"]);
+  for (const mode of ["forbidden", "empty"]) {
+    const { url } = await fakeMcpServer(t, mode);
+    assert.deepEqual(await ids("token", { TASKADE_MCP_URL: url, TASKADE_TOKEN: GOOD }), ["access_refused fail"], mode);
+  }
+  const cursor = async () => (await checks()).filter((c) => c.client === "cursor").map((c) => `${c.id} ${c.status}`);
+  assert.deepEqual(await cursor(), ["client_not_found skip"]);
+  const file = join(box.home, ".cursor", "mcp.json");
+  mkdirSync(dirname(file));
+  assert.deepEqual(await cursor(), ["entry_missing skip"]);
+  for (const [text, id] of [
+    [JSON.stringify({ mcpServers: { taskade: { url: good.url } } }), "entry_found ok"],
+    [JSON.stringify({ mcpServers: { taskade: { url: "https://taskade.com/mcp" } } }), "wrong_address fail"],
+  ]) {
+    writeFileSync(file, text);
+    assert.deepEqual(await cursor(), [id]);
+  }
+  writeFileSync(file, "{ // a comment\n}");
+  assert.equal((await cursor())[0], "config_unreadable fail");
+});
+
 test("doctor sees the Taskade server of a Claude Code plugin, runs no client command and changes no file", async (t) => {
   const box = sandbox(t);
   const server = await fakeMcpServer(t);
@@ -441,7 +477,7 @@ test("doctor sees the Taskade server of a Claude Code plugin, runs no client com
   const json = await runCli(box, ["doctor", "--json"], { TASKADE_MCP_URL: server.url });
   const [check] = JSON.parse(json.stdout).checks.filter((c) => c.message.startsWith("Claude Code: "));
   // The check has no next step and no preview, because the client has the server. The CLI cannot see the sign-in.
-  assert.deepEqual(check, { group: "clients", status: "ok", message: check.message, client: "claude-code", signIn: "unknown" });
+  assert.deepEqual(check, { group: "clients", id: "entry_found", status: "ok", message: check.message, client: "claude-code", signIn: "unknown" });
   assert.equal(check.status, "ok");
   assert.deepEqual(calls(box, "claude"), []);
   assert.deepEqual(snapshot(box.root), before);

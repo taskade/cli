@@ -3,8 +3,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { COMMANDS, helpObject, helpText, parseArgs } from "../src/cli.mjs";
 import { CLIENTS } from "../src/clients.mjs";
-import { STATUSES } from "../src/doctor.mjs";
-import { ACTIONS } from "../src/plug.mjs";
+import { CHECK_IDS, STATUSES } from "../src/doctor.mjs";
+import { ACTIONS, REASONS } from "../src/plug.mjs";
 import { AGENT_VARIABLES } from "../src/system.mjs";
 import { calls, fakeCommand, runCli, sandbox } from "./helpers.mjs";
 
@@ -110,7 +110,8 @@ test("plug --json gives one object on stdout for a wrong argument", async (t) =>
     const r = await runCli(box, args);
     assert.equal(r.code, 1, args.join(" "));
     assert.equal(r.stderr, "");
-    const { error: text, next, ...rest } = JSON.parse(r.stdout);
+    const { error: text, next, reason, ...rest } = JSON.parse(r.stdout);
+    assert.equal(reason, /^Never pass a token/.test(text) ? "token_in_command" : "usage");
     assert.deepEqual(rest, { ok: false, client, action: "failed", changed: false, version: pkg.version });
     assert.match(text, error);
     // The next step names the JSON help, or the variable for the token. It never repeats the wrong argument.
@@ -143,7 +144,8 @@ test("with --json, each command gives the object of plug for a wrong argument, a
     const r = await runCli(box, [...args, "--json"]);
     assert.deepEqual([r.code, r.stderr], [1, ""], args.join(" "));
     assert.ok(!r.stdout.includes(TOKEN));
-    const { next, ...rest } = JSON.parse(r.stdout);
+    const { next, reason, ...rest } = JSON.parse(r.stdout);
+    assert.equal(reason, args.includes(`--token=${TOKEN}`) ? "token_in_command" : "usage");
     assert.deepEqual(rest, { ok: false, client: null, action: "failed", changed: false, version: pkg.version, error: text.stderr.trimEnd() });
     assert.match(next, /npx -y @taskade\/cli help --json$|^Ask the user to set TASKADE_TOKEN\. /);
   }
@@ -216,7 +218,7 @@ test("a wrong argument gives the next step", async (t) => {
 
 // help --json
 
-const HELP_KEYS = ["name", "version", "run", "server", "commands", "options", "examples", "clients", "actions", "statuses", "exitCodes", "environment", "agentVariables", "docs"];
+const HELP_KEYS = ["name", "version", "run", "server", "commands", "options", "examples", "clients", "actions", "reasons", "statuses", "checkIds", "exitCodes", "environment", "agentVariables", "docs"];
 
 test("help --json prints the help as one object, for each form of the help command", async (t) => {
   const box = sandbox(t);
@@ -307,6 +309,8 @@ test("help --json and the text help come from the same lists", () => {
     assert.ok(meaning.length > 0 && then.length > 0, action);
     assert.ok(text.includes(action), action);
   }
+  assert.deepEqual(help.reasons, REASONS);
+  assert.deepEqual(help.checkIds, CHECK_IDS);
   assert.deepEqual(help.statuses, STATUSES);
   assert.deepEqual(help.statuses.map((s) => [s.status, s.mark]), [["ok", "ok"], ["fail", "fail"], ["skip", "--"]]);
   assert.deepEqual(help.exitCodes.map((e) => e.code), [0, 1]);
@@ -363,8 +367,39 @@ test("each action and each status in the source is in the lists of help --json",
   const used = new Set(["failed", "applied", "preview", ...[...plug.matchAll(/\bend\("([a-z_]+)"/g)].map((m) => m[1])]);
   assert.deepEqual([...used].sort(), ACTIONS.map((a) => a.action).sort());
   const doctor = read("src/doctor.mjs");
-  const statuses = new Set([...doctor.matchAll(/\badd\(\s*"[a-z]+",\s*"([a-z]+)"/g)].map((m) => m[1]));
-  assert.deepEqual([...statuses].sort(), STATUSES.map((s) => s.status).sort());
+  const checks = [...doctor.matchAll(/\badd\(\s*"([a-z]+)",\s*"([a-z_]+)",\s*"([a-z]+)"/g)].map(([, group, id, status]) => ({ group, id, status }));
+  assert.equal(checks.length, [...doctor.matchAll(/\badd\(/g)].length, "each check has a group, an id and a status");
+  assert.deepEqual([...new Set(checks.map((c) => c.status))].sort(), STATUSES.map((s) => s.status).sort());
+  // CHECK_IDS holds exactly the groups and the statuses that the source uses for each id.
+  const values = (id, key) => [...new Set(checks.filter((c) => c.id === id).map((c) => c[key]))].sort();
+  assert.deepEqual([...new Set(checks.map((c) => c.id))].sort(), CHECK_IDS.map((c) => c.id).sort());
+  for (const { id, groups, statuses } of CHECK_IDS) {
+    assert.deepEqual([values(id, "group"), values(id, "status")], [[...groups].sort(), [...statuses].sort()], id);
+  }
+  const reasons = [...plug.matchAll(/\bfail\(\s*"([a-z_]+)"/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set([...reasons, "usage", "token_in_command"])].sort(), REASONS.map((r) => r.reason).sort());
+});
+
+test("the names of each reason and of each id are a contract, and each file that describes the CLI names them", () => {
+  // A rename or a removal must fail here. A new name goes at the end of the list or in its group.
+  const reasons = ["usage", "token_in_command", "unknown_client", "not_supported", "server_url", "token_unusable", "config_unreadable", "write_failed", "client_command_failed", "sign_in_failed", "unexpected"];
+  const ids = [
+    ...["node_version", "server_url", "server_unreachable", "server_answer", "sign_in_metadata", "authorization_server"],
+    ...["token_unusable", "token_refused", "access_refused", "token_check"],
+    ...["client_not_found", "entry_unknown", "config_unreadable", "wrong_address", "entry_found", "entry_missing"],
+  ];
+  for (const reason of reasons) assert.ok(REASONS.some((r) => r.reason === reason), reason);
+  for (const id of ids) assert.ok(CHECK_IDS.some((c) => c.id === id), id);
+  for (const name of ["README.md", "AGENTS.md", "llms.txt", "context7.json"]) {
+    const text = read(name);
+    for (const word of [...REASONS.map((r) => r.reason), ...CHECK_IDS.map((c) => c.id)]) assert.ok(text.includes(`\`${word}\``), `${name}: ${word}`);
+    if (name === "llms.txt" || name === "context7.json") continue;
+    for (const { reason, meaning, then } of REASONS) assert.ok(text.includes(`| \`${reason}\` | ${meaning} | ${then} |`), `${name}: the row of ${reason}`);
+    const code = (words) => words.map((word) => `\`${word}\``).join(", ");
+    for (const { id, groups, statuses, meaning } of CHECK_IDS) {
+      assert.ok(text.includes(`| \`${id}\` | ${code(groups)} | ${code(statuses)} | ${meaning} |`), `${name}: the row of ${id}`);
+    }
+  }
 });
 
 test("AGENTS.md holds the row of each action, README.md holds its exit code, and each file names help --json and the removal", () => {
