@@ -1,0 +1,70 @@
+{
+  "name": "taskade",
+  "version": "2.1.0",
+  "description": "Run the official Taskade CLI with npx taskade. Taskade is a workspace for projects, AI agents and automations. Taskade Genesis builds a running app from one prompt. Links to the MCP server, REST API, OpenAPI, webhooks and agent skills.",
+  "keywords": [
+    "taskade",
+    "taskade-genesis",
+    "taskade-cli",
+    "cli",
+    "ai-app-builder",
+    "ai-agents",
+    "automation",
+    "workflow-automation",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "agent-skills",
+    "rest-api",
+    "openapi",
+    "webhooks",
+    "task-management",
+    "project-management",
+    "workspace",
+    "claude-code",
+    "codex",
+    "grok-build",
+    "cursor",
+    "vscode"
+  ],
+  "homepage": "https://www.taskade.com/docs",
+  "bugs": {
+    "url": "https://github.com/taskade/cli/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/taskade/cli.git",
+    "directory": "packages/taskade"
+  },
+  "license": "MIT",
+  "author": "Taskade <support@taskade.com> (https://www.taskade.com)",
+  "type": "commonjs",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "bin": {
+    "taskade": "bin/taskade.mjs"
+  },
+  "files": [
+    "bin/taskade.mjs",
+    "index.js",
+    "index.d.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "dependencies": {
+    "@taskade/cli": ">=0.2.4 <1"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
