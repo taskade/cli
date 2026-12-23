@@ -8,6 +8,9 @@ import { dirname } from "node:path";
 
 const BOM = "\uFEFF";
 
+/** What JSON.parse accepts. Some clients also read a file with comments, so the file can work in the client. */
+export const JSON_RULE = "The CLI reads only JSON with no comment and no trailing comma.";
+
 /** JSON.parse rejects a byte order mark, which some Windows editors put at the start of a file. */
 function stripBom(text) {
   return text.startsWith(BOM) ? text.slice(1) : text;
@@ -15,8 +18,8 @@ function stripBom(text) {
 
 /**
  * Read a JSON config file.
- * Returns { exists, data, text, error }. `error` is set when the file exists
- * but is not a JSON object, or when `key` is not an object.
+ * Returns { exists, data, text, error, syntax }. `error` is set when the file exists
+ * but is not a JSON object, or when `key` is not an object. `syntax` is true when JSON.parse refused the text.
  */
 export function readConfig(file, key) {
   let text;
@@ -31,7 +34,7 @@ export function readConfig(file, key) {
   try {
     data = JSON.parse(stripBom(text));
   } catch (err) {
-    return { exists: true, text, error: `the file is not valid JSON (${err.message})` };
+    return { exists: true, text, error: `the file is not valid JSON (${err.message})`, syntax: true };
   }
   if (data === null || typeof data !== "object" || Array.isArray(data)) {
     return { exists: true, text, error: "the file does not hold a JSON object" };

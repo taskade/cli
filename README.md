@@ -59,7 +59,7 @@ Each command shows the change first. In a terminal, it asks for a "y" before it 
 | `vscode` | Runs `code --add-mcp` with the `taskade` entry. With `--project`, merges one entry into the file. | Your VS Code user profile, or `.vscode/mcp.json` in the current folder with `--project`. |
 | `claude-desktop` | Prints a link that opens the connector form of Claude with the Taskade URL filled in, then the 3 steps for the Connectors screen. Copies the link to the clipboard. | Only the clipboard. Claude keeps connectors in your Claude account, not in a file, so the CLI cannot add one for you. |
 
-When a client command (`claude`, `codex`, `code`) is not on your PATH, the CLI prints the command and the install step, and exits 0.
+When a client command (`claude`, `codex`, `code`) is not on your PATH, the CLI prints the command, the install step and the command to run after it. It changes nothing, and it exits 0.
 
 The link for Claude Desktop adds nothing by itself. You check the form and add the connector in Claude. In an organization, an owner adds the connector for the whole organization.
 
@@ -109,7 +109,7 @@ npx -y @taskade/cli plug cursor --yes --json
     }
   },
   "backup": "/home/you/.cursor/mcp.json.bak-20261222T101500Z",
-  "next": "Open Cursor Settings, then MCP. Find taskade and sign in when Cursor asks.",
+  "next": "Open the settings of Grok Build (formerly Cursor), then MCP. Find taskade and sign in when the editor asks.",
   "firstPrompt": "Show me what is in my Taskade workspace and what you can do for me."
 }
 ```
@@ -157,7 +157,7 @@ npx @taskade/cli plug cursor --token
 npx @taskade/cli doctor
 ```
 
-`doctor` answers "why does my connection fail?" in plain lines. Each check line starts with `ok`, `fail`, or `--` (skipped). When the CLI knows the next step, it prints a `Next:` line under a failed check. `doctor` changes nothing on your machine. `whoami` is an alias of `doctor`.
+`doctor` answers "why does my connection fail?" in plain lines. Each check line starts with `ok`, `fail`, or `--` (skipped). A check that does not fit in 80 columns has one sentence on each line. When the CLI knows the next step, it prints a `Next:` line under a failed check. `doctor` changes nothing on your machine. `whoami` is an alias of `doctor`.
 
 It checks:
 
@@ -169,7 +169,7 @@ It checks:
 When a `taskade` entry points at another address, the line of the client starts with `fail`, and `Next:` gives the command that replaces the entry:
 
 ```text
-fail  Cursor: taskade server in ~/.cursor/mcp.json (user, sign-in) points at https://taskade.com/mcp and not at https://www.taskade.com/mcp.
+fail  Grok Build (formerly Cursor): taskade server in ~/.cursor/mcp.json (user, sign-in) points at https://taskade.com/mcp and not at https://www.taskade.com/mcp.
       Next: npx @taskade/cli plug cursor
 ```
 
@@ -178,13 +178,14 @@ fail  Cursor: taskade server in ~/.cursor/mcp.json (user, sign-in) points at htt
 This capture shows `plug` and then `doctor` on a machine that has no Taskade server yet:
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/taskade/cli/main/assets/terminal.png" alt="Terminal capture of two commands. npx @taskade/cli plug lists Claude Code, Grok Build (formerly Cursor) and VS Code with the command for each one, and says: Nothing changed. npx @taskade/cli doctor shows ok for Node.js, the server and its sign-in metadata. It gives the next command for each installed client that has no Taskade server, and says: Every check passed." width="820">
+  <img src="https://raw.githubusercontent.com/taskade/cli/main/assets/terminal.png" alt="Terminal capture of two commands. npx @taskade/cli plug lists Claude Code, Grok Build (formerly Cursor) and VS Code with the command for each one. Under Not found, it lists Claude Desktop and Codex with their commands. It says: Nothing changed. npx @taskade/cli doctor shows ok for Node.js, the server and its sign-in metadata. It gives the next command for each installed client that has no Taskade server, and says: Every check passed." width="820">
 </p>
 
 Example, with a token that the server does not accept:
 
 ```text
-ok    The server answers. Without sign-in it returns 401 and names its sign-in metadata.
+ok    The server answers.
+      Without sign-in it returns 401 and names its sign-in metadata.
 ok    Sign-in metadata: https://www.taskade.com/mcp/.well-known/oauth-protected-resource
 ok    Authorization server: https://www.taskade.com/.well-known/oauth-authorization-server
 

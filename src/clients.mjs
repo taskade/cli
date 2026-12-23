@@ -60,7 +60,8 @@ export const CLIENTS = [
   },
   {
     id: "cursor",
-    name: "Cursor",
+    // The editor has a new name. The id, the command and the config paths keep the old one.
+    name: "Grok Build (formerly Cursor)",
     aliases: [],
     // ~/.cursor/mcp.json and .cursor/mcp.json, a remote server has "url": https://cursor.com/docs/context/mcp
     docs: "https://cursor.com/docs/context/mcp",
@@ -85,6 +86,9 @@ export const CLIENTS = [
     detect: (io) => Boolean(which(io, "code")),
   },
 ];
+
+/** The one client whose id is not the name of its product. */
+export const CURSOR_NOTE = "The client cursor is Grok Build (formerly Cursor).";
 
 export function findClient(name) {
   return CLIENTS.find((c) => c.id === name || c.aliases.includes(name)) || null;
@@ -144,7 +148,7 @@ export function readCodexEntry(file) {
 function jsonEntry(file, key) {
   const config = readConfig(file, key);
   if (!config.exists) return { file, missing: true };
-  if (config.error) return { file, error: config.error };
+  if (config.error) return { file, error: config.error, syntax: config.syntax };
   return { file, entry: config.data[key]?.[SERVER_NAME] };
 }
 
@@ -390,7 +394,7 @@ export function pluginServers(io, clientId, url) {
 
 /**
  * Every place where a client can hold a Taskade server entry. Read only.
- * Returns a list of { file, entry, error, missing, label }.
+ * Returns a list of { file, entry, error, syntax, missing, label }.
  */
 export function clientEntries(io, clientId) {
   const home = homeDir(io);

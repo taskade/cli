@@ -2,7 +2,7 @@
 // `main` takes all input from `io`, so that the tests can run it in process.
 
 import { readFileSync } from "node:fs";
-import { CLIENTS, DEFAULT_SERVER_URL, RUN, findClient } from "./clients.mjs";
+import { CLIENTS, CURSOR_NOTE, DEFAULT_SERVER_URL, RUN, findClient } from "./clients.mjs";
 import { doctor } from "./doctor.mjs";
 import { plug, printResult, redact } from "./plug.mjs";
 
@@ -38,6 +38,11 @@ export function helpText() {
 USAGE
   ${RUN} <command> [options]
 
+EXAMPLES
+  ${RUN} plug               List the clients on this machine.
+  ${RUN} plug claude-code   Connect Claude Code.
+  ${RUN} doctor             Check why a connection fails.
+
 COMMANDS
   plug [client]   Connect a client to ${DEFAULT_SERVER_URL}.
                   With no client, list the clients on this machine.
@@ -48,9 +53,10 @@ COMMANDS
 
 CLIENTS
   ${clients}
+  ${CURSOR_NOTE}
 
 PLUG OPTIONS
-  --yes       Apply the change with no question.
+  --yes, -y   Apply the change with no question.
   --print     Show the command or the config block. Change nothing.
               This is the default when the CLI does not run in a terminal.
   --project   Write the project file of this folder, not the user file.
@@ -70,7 +76,7 @@ OTHER OPTIONS
   --version, -v   Show the version.
 
 ENVIRONMENT
-  TASKADE_TOKEN     A personal access token, read only with --token and by doctor.
+  TASKADE_TOKEN     A personal access token, for --token and for doctor.
                     Create one at https://www.taskade.com/settings/api
   TASKADE_MCP_URL   Another server URL, for tests. https:// only, except
                     for localhost and 127.0.0.1.
@@ -123,7 +129,13 @@ export async function main(argv, io) {
     return 1;
   };
 
-  if (error) return refuse(redact(error));
+  // The next step after a wrong option: the options of the command, or the help when there is no command.
+  const options = (COMMAND_FLAGS[name] || []).map((flag) => `--${flag}`);
+  const optionHint = options.length
+    ? `The options of ${command} are ${options.slice(0, -1).join(", ")} and ${options.at(-1)}.`
+    : `Run "${RUN} help" to see the options.`;
+
+  if (error) return refuse(error === TOKEN_REFUSAL ? error : `${redact(error)}\n${optionHint}`);
   if (opts.version) {
     io.stdout.write(VERSION + "\n");
     return 0;
@@ -133,13 +145,18 @@ export async function main(argv, io) {
     return 0;
   }
 
-  if (!COMMAND_FLAGS[name]) return refuse(`Unknown command: ${redact(command)}\nRun "${RUN} help" to see the commands.`);
+  if (!COMMAND_FLAGS[name]) {
+    return refuse(`Unknown command: ${redact(command)}\nUse plug, doctor or help. Run "${RUN} help" to see the options.`);
+  }
   const wrong = Object.keys(opts).find((flag) => !COMMAND_FLAGS[name].includes(flag));
-  if (wrong) return refuse(`The option --${wrong} does not apply to ${command}.`);
+  if (wrong) return refuse(`The option --${wrong} does not apply to ${command}.\n${optionHint}`);
   // With --token, a word that is not a client name can be the token itself. Do not echo it.
   if (opts.token && (rest.length > 1 || (rest[0] && !findClient(rest[0])))) return refuse(TOKEN_REFUSAL);
   const maxArgs = name === "plug" ? 1 : 0;
-  if (rest.length > maxArgs) return refuse(`Too many arguments for ${command}: ${redact(rest.slice(maxArgs).join(" "))}`);
+  if (rest.length > maxArgs) {
+    const limit = name === "plug" ? `${command} takes one client. Run it one time for each client.` : `${command} takes no argument.`;
+    return refuse(`Too many arguments for ${command}: ${redact(rest.slice(maxArgs).join(" "))}\n${limit}`);
+  }
   if (opts.print && opts.yes) return refuse("Use --print or --yes, not both.");
 
   if (name === "plug") return plug(io, { ...opts, client: rest[0] });

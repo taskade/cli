@@ -55,7 +55,7 @@ function replaceFetch(t, replacement) {
 test("doctor fails for an entry with another address, and gives both addresses and the next step", async (t) => {
   const box = sandbox(t);
   const { url } = await fakeMcpServer(t);
-  const start = `Cursor: taskade server in ${join("~", ".cursor", "mcp.json")} (user, sign-in) points at `;
+  const start = `Grok Build (formerly Cursor): taskade server in ${join("~", ".cursor", "mcp.json")} (user, sign-in) points at `;
   for (const [address, shown = address] of [
     [NO_WWW],
     ["http://www.taskade.com/mcp"],
