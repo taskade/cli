@@ -7,6 +7,9 @@ import { calls, downUrl, fakeCommand, runCli, runInTerminal, sandbox } from "./h
 const SERVER = "https://www.taskade.com/mcp";
 const TOKEN = "tskdp_secret_value_0123456789";
 const POSIX = process.platform !== "win32";
+const CLAUDE_FORM = "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Taskade&connectorUrl=";
+const CLAUDE_LINK = `${CLAUDE_FORM}https%3A%2F%2Fwww.taskade.com%2Fmcp`;
+const CLIPBOARD = { darwin: "pbcopy", win32: "clip" }[process.platform] || "xclip";
 
 function cursorFile(box) {
   return join(box.home, ".cursor", "mcp.json");
@@ -79,15 +82,30 @@ test("plug vscode --project --print shows the .vscode/mcp.json block with server
   assert.deepEqual(block, { servers: { taskade: { type: "http", url: SERVER } } });
 });
 
-test("plug claude-desktop --print gives the 3 steps and copies nothing", async (t) => {
+test("plug claude-desktop --print gives the link, then the 3 steps, and copies nothing", async (t) => {
   const box = sandbox(t);
+  fakeCommand(box, CLIPBOARD);
   const r = await runCli(box, ["plug", "claude-desktop", "--print"]);
   assert.equal(r.code, 0);
+  const link = r.stdout.indexOf(`\n  ${CLAUDE_LINK}\n`);
+  assert.ok(link > 0 && link < r.stdout.indexOf("\n  1. "), r.stdout);
+  assert.match(r.stdout, /with the Taskade URL filled in/);
+  assert.match(r.stdout, /an owner adds the connector for the whole organization/);
   assert.match(r.stdout, /1\. .*Connectors/);
   assert.match(r.stdout, /2\. .*Add custom connector.*https:\/\/www\.taskade\.com\/mcp/);
   assert.match(r.stdout, /3\. .*sign in/);
   assert.match(r.stdout, /cannot add one for you/);
   assert.doesNotMatch(r.stdout, /Copied/);
+  assert.deepEqual(calls(box, CLIPBOARD), []);
+});
+
+test("plug claude-desktop puts another server URL in the link as one parameter", async (t) => {
+  const box = sandbox(t);
+  for (const url of ["http://127.0.0.1:8080/mcp", "https://example.com/mcp?team=a&x=1#top"]) {
+    const r = await runCli(box, ["plug", "claude-desktop", "--print"], { TASKADE_MCP_URL: url });
+    assert.equal(r.code, 0, r.stderr);
+    assert.ok(r.stdout.includes(`\n  ${CLAUDE_FORM}${encodeURIComponent(url)}\n`), r.stdout);
+  }
 });
 
 test("plug cursor never shows the token of an old entry of the local package", async (t) => {
@@ -536,22 +554,40 @@ test("vscode --yes runs code --add-mcp with the JSON entry", async (t) => {
   assert.deepEqual(JSON.parse(call.args[1]), { name: "taskade", type: "http", url: SERVER });
 });
 
-test("claude-desktop copies the URL when a clipboard command exists", async (t) => {
+test("claude-desktop copies the link when a clipboard command exists, and opens no browser", async (t) => {
   const box = sandbox(t);
-  const tool = { darwin: "pbcopy", win32: "clip" }[process.platform] || "xclip";
-  fakeCommand(box, tool);
-  const key = tool.toUpperCase();
-  const r = await runInTerminal(box, ["plug", "claude-desktop"], { extraEnv: { [`FAKE_${key}_STDIN`]: "1" } });
-  assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, new RegExp(`Copied .* to the clipboard \\(${tool}\\)`));
-  assert.equal(calls(box, tool)[0].input, SERVER);
+  for (const name of [CLIPBOARD, "open", "xdg-open"]) fakeCommand(box, name);
+  const extraEnv = { [`FAKE_${CLIPBOARD.toUpperCase()}_STDIN`]: "1" };
+  const terminal = await runInTerminal(box, ["plug", "claude-desktop"], { extraEnv });
+  const yes = await runCli(box, ["plug", "claude-desktop", "--yes"], extraEnv);
+  for (const r of [terminal, yes]) {
+    assert.equal(r.code, 0, r.stderr);
+    assert.ok(r.stdout.includes(`\nCopied the link to the clipboard (${CLIPBOARD}). For the 3 steps, copy the URL from step 2.\n`), r.stdout);
+  }
+  assert.deepEqual(calls(box, CLIPBOARD).map((c) => c.input), [CLAUDE_LINK, CLAUDE_LINK]);
+  for (const name of ["open", "xdg-open"]) assert.deepEqual(calls(box, name), []);
+});
+
+test("claude-desktop masks a secret of the server URL in the link too, and copies the full link", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, CLIPBOARD);
+  for (const [prefix, secret] of [["", TOKEN], ["Bearer ", "private_secret"]]) {
+    const url = `${SERVER}?key=${prefix}${secret}`;
+    const env = { TASKADE_MCP_URL: url, [`FAKE_${CLIPBOARD.toUpperCase()}_STDIN`]: "1" };
+    for (const args of [["--yes"], ["--yes", "--json"]]) {
+      const r = await runCli(box, ["plug", "claude-desktop", ...args], env);
+      assert.equal(r.code, 0, r.stderr);
+      assert.ok(!r.stdout.includes(secret), r.stdout);
+      assert.equal(new URL(calls(box, CLIPBOARD).at(-1).input).searchParams.get("connectorUrl"), url);
+    }
+  }
 });
 
 test("claude-desktop says so when no clipboard command exists", async (t) => {
   const box = sandbox(t);
   const r = await runInTerminal(box, ["plug", "claude-desktop"]);
   assert.equal(r.code, 0);
-  assert.match(r.stdout, /No clipboard command found/);
+  assert.match(r.stdout, /No clipboard command found\. Copy the link above\./);
 });
 
 // The first prompt
@@ -783,11 +819,12 @@ test("--json with no client command on PATH: command_missing, exit 0", async (t)
   }
 });
 
-test("--json claude-desktop: manual, with the steps", async (t) => {
+test("--json claude-desktop: manual, with the link and the steps", async (t) => {
   const box = sandbox(t);
   const result = await plugJson(box, ["claude-desktop"]);
   assert.equal(result.action, "manual");
   assert.equal(result.changed, false);
+  assert.equal(result.link, CLAUDE_LINK);
   assert.equal(result.steps.length, 3);
   assert.equal(
     result.steps[1],
@@ -798,12 +835,11 @@ test("--json claude-desktop: manual, with the steps", async (t) => {
   assert.equal(result.copied, undefined, "with no --yes, the clipboard does not change");
   assert.equal((await plugJson(box, ["claude-desktop", "--yes"])).copied, false, "no clipboard command");
 
-  const tool = { darwin: "pbcopy", win32: "clip" }[process.platform] || "xclip";
-  fakeCommand(box, tool);
-  const copied = await plugJson(box, ["claude-desktop", "--yes"], { [`FAKE_${tool.toUpperCase()}_STDIN`]: "1" });
+  fakeCommand(box, CLIPBOARD);
+  const copied = await plugJson(box, ["claude-desktop", "--yes"], { [`FAKE_${CLIPBOARD.toUpperCase()}_STDIN`]: "1" });
   assert.equal(copied.copied, true);
   assert.equal(copied.changed, false);
-  assert.equal(calls(box, tool)[0].input, SERVER);
+  assert.equal(calls(box, CLIPBOARD)[0].input, CLAUDE_LINK);
 });
 
 test("--json: failed, with the text of stderr and no output on stderr", async (t) => {

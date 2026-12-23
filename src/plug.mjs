@@ -404,12 +404,22 @@ async function plugVsCodeUser(ctx) {
   return ctx.applied({ next });
 }
 
+// The link that opens the "Add custom connector" form of Claude with the server URL filled in:
+// https://claude.com/docs/connectors/building/directory-vs-custom#custom-connector-install-link
+// For an owner of an organization, Claude redirects this link to the same form in the organization settings.
+function claudeConnectorLink(url) {
+  const query = new URLSearchParams({ modal: "add-custom-connector", connectorName: "Taskade", connectorUrl: url });
+  return `https://claude.ai/customize/connectors?${query}`;
+}
+
 // Claude Desktop keeps a remote server as a connector in the Claude account.
-// No supported file entry adds a remote server with sign-in, so the CLI
-// gives the steps and copies the URL.
+// No supported file entry adds a remote server with sign-in, so the CLI gives
+// a link to the form and the steps for the app, and copies the link.
 async function plugClaudeDesktop(ctx) {
   const { io, opts, out, note, end, fail, url, mode, client } = ctx;
   if (opts.project) return fail("Claude Desktop has no project file.");
+  // redact does not find "Bearer <secret>" after the encoding, so mask the URL first. The clipboard gets the full link.
+  const link = claudeConnectorLink(redact(url));
   const steps = [
     ["In Claude Desktop, open Customize, then Connectors. Older versions: Settings, then Connectors."],
     [
@@ -418,13 +428,23 @@ async function plugClaudeDesktop(ctx) {
     ],
     ["Click Connect, sign in to Taskade, and allow access."],
   ];
-  out("Claude Desktop adds a remote server as a custom connector in the app. Do these 3 steps:");
+  out("Open this link in a browser, with the Claude account that you use in Claude Desktop:");
+  out(`  ${link}`);
+  out('It opens the "Add custom connector" form with the Taskade URL filled in. The link adds nothing by itself.');
+  out('Check the form and click "Continue" until you can click "Add". Then click Connect, sign in to Taskade, and allow access.');
+  out("In an organization, an owner adds the connector for the whole organization.");
+  out("If Claude says that a connector with this URL already exists, use that one.");
+  out("If the link does not open the form, do these 3 steps:");
   steps.forEach((lines, i) => out(`  ${i + 1}. ${lines.join("\n     ")}`));
   out("Claude keeps connectors in your Claude account, not in a file on this machine. This CLI cannot add one for you.");
-  note({ steps: steps.map((lines) => lines.join(" ")) });
+  note({ link, steps: steps.map((lines) => lines.join(" ")) });
   if (mode === "print") return end("manual", { firstPrompt: FIRST_PROMPT });
-  const tool = await copyToClipboard(io, url);
-  out(tool ? `Copied ${url} to the clipboard (${tool}).` : "No clipboard command found. Copy the URL from step 2.");
+  const tool = await copyToClipboard(io, claudeConnectorLink(url));
+  out(
+    tool
+      ? `Copied the link to the clipboard (${tool}). For the 3 steps, copy the URL from step 2.`
+      : "No clipboard command found. Copy the link above.",
+  );
   firstSteps(out, client);
   return end("manual", { copied: Boolean(tool), firstPrompt: FIRST_PROMPT });
 }

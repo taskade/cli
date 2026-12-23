@@ -58,9 +58,11 @@ Each command shows the change first. In a terminal, it asks for a "y" before it 
 | `codex` | Runs `codex mcp add taskade --url https://www.taskade.com/mcp`, then `codex mcp login taskade` if the add step did not sign you in. | Codex adds the server to `~/.codex/config.toml` and keeps the sign-in. |
 | `cursor` | Merges one `taskade` entry into the config file of Grok Build (formerly Cursor). | `~/.cursor/mcp.json`, or `.cursor/mcp.json` in the current folder with `--project`. |
 | `vscode` | Runs `code --add-mcp` with the `taskade` entry. With `--project`, merges one entry into the file. | Your VS Code user profile, or `.vscode/mcp.json` in the current folder with `--project`. |
-| `claude-desktop` | Prints the 3 steps for the Connectors screen and copies the URL to the clipboard. | Only the clipboard. Claude keeps connectors in your Claude account, not in a file, so the CLI cannot add one for you. |
+| `claude-desktop` | Prints a link that opens the connector form of Claude with the Taskade URL filled in, then the 3 steps for the Connectors screen. Copies the link to the clipboard. | Only the clipboard. Claude keeps connectors in your Claude account, not in a file, so the CLI cannot add one for you. |
 
 When a client command (`claude`, `codex`, `code`) is not on your PATH, the CLI prints the command and the install step, and exits 0.
+
+The link for Claude Desktop adds nothing by itself. You check the form and add the connector in Claude. In an organization, an owner adds the connector for the whole organization.
 
 When the CLI changes a JSON file, it:
 
@@ -120,7 +122,7 @@ npx -y @taskade/cli plug cursor --yes --json
 | `applied` | The CLI wrote the file, or the client command ended with no error. `next` is the next step of the user. | 0 |
 | `already_connected` | The client already has an equal `taskade` entry. The CLI cannot see if the user signed in. | 0 |
 | `command_missing` | The command of the client is not on your PATH. Do the `next` step, then run `apply`. | 0 |
-| `manual` | The CLI cannot add the server to Claude Desktop. Do the `steps` in the app. | 0 |
+| `manual` | The CLI cannot add the server to Claude Desktop. Open the `link`, or do the `steps` in the app. | 0 |
 | `failed` | `error` tells you why. A wrong argument gives `failed` too. | 1 |
 
 - Only `applied` and `already_connected` mean that the client has the server. Exit code 0 alone does not.
@@ -128,7 +130,7 @@ npx -y @taskade/cli plug cursor --yes --json
 - `replaces` is true when the change replaces a different `taskade` entry.
 - `file` and `backup` are absolute paths.
 - For `vscode` without `--project`, the CLI cannot read the user profile. Thus the object has no `file`, a repeated run gives `applied` again, and `changed` stays false when the `code` command fails.
-- `copied` tells you if the URL is in the clipboard. Only `claude-desktop` with `--yes` has it.
+- `copied` tells you if the `link` is in the clipboard. Only `claude-desktop` with `--yes` has it.
 - `warning` tells you which file or profile will hold your token. `commands` and `block` show only the start of the token, so run `apply` and do not copy them.
 - A later version can add keys and `action` values. It does not rename the ones on this page. The text in `error`, `next`, `steps` and `warning` can change.
 

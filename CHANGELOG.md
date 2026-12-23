@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+### Changed
+
+- `plug claude-desktop` prints a Claude link that opens the connector form with the Taskade URL filled in. The 3 steps stay below it as the second path. In a terminal and with `--yes`, it copies the link in place of the URL. With `--json`, the new key `link` holds the link, and `copied` refers to it. (#24)
+
 ## 0.3.0
 
 ### Added
