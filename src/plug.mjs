@@ -418,7 +418,8 @@ function claudeConnectorLink(url) {
 async function plugClaudeDesktop(ctx) {
   const { io, opts, out, note, end, fail, url, mode, client } = ctx;
   if (opts.project) return fail("Claude Desktop has no project file.");
-  const link = claudeConnectorLink(url);
+  // redact does not find "Bearer <secret>" after the encoding, so mask the URL first. The clipboard gets the full link.
+  const link = claudeConnectorLink(redact(url));
   const steps = [
     ["In Claude Desktop, open Customize, then Connectors. Older versions: Settings, then Connectors."],
     [
@@ -438,7 +439,7 @@ async function plugClaudeDesktop(ctx) {
   out("Claude keeps connectors in your Claude account, not in a file on this machine. This CLI cannot add one for you.");
   note({ link, steps: steps.map((lines) => lines.join(" ")) });
   if (mode === "print") return end("manual", { firstPrompt: FIRST_PROMPT });
-  const tool = await copyToClipboard(io, link);
+  const tool = await copyToClipboard(io, claudeConnectorLink(url));
   out(
     tool
       ? `Copied the link to the clipboard (${tool}). For the 3 steps, copy the URL from step 2.`

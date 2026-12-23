@@ -106,7 +106,6 @@ test("plug claude-desktop puts another server URL in the link as one parameter",
     assert.equal(r.code, 0, r.stderr);
     assert.ok(r.stdout.includes(`\n  ${CLAUDE_FORM}${encodeURIComponent(url)}\n`), r.stdout);
   }
-  noTokenIn(await runCli(box, ["plug", "claude-desktop", "--print"], { TASKADE_MCP_URL: `${SERVER}?key=${TOKEN}` }));
 });
 
 test("plug cursor never shows the token of an old entry of the local package", async (t) => {
@@ -567,6 +566,21 @@ test("claude-desktop copies the link when a clipboard command exists, and opens 
   }
   assert.deepEqual(calls(box, CLIPBOARD).map((c) => c.input), [CLAUDE_LINK, CLAUDE_LINK]);
   for (const name of ["open", "xdg-open"]) assert.deepEqual(calls(box, name), []);
+});
+
+test("claude-desktop masks a secret of the server URL in the link too, and copies the full link", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, CLIPBOARD);
+  for (const [prefix, secret] of [["", TOKEN], ["Bearer ", "private_secret"]]) {
+    const url = `${SERVER}?key=${prefix}${secret}`;
+    const env = { TASKADE_MCP_URL: url, [`FAKE_${CLIPBOARD.toUpperCase()}_STDIN`]: "1" };
+    for (const args of [["--yes"], ["--yes", "--json"]]) {
+      const r = await runCli(box, ["plug", "claude-desktop", ...args], env);
+      assert.equal(r.code, 0, r.stderr);
+      assert.ok(!r.stdout.includes(secret), r.stdout);
+      assert.equal(new URL(calls(box, CLIPBOARD).at(-1).input).searchParams.get("connectorUrl"), url);
+    }
+  }
 });
 
 test("claude-desktop says so when no clipboard command exists", async (t) => {
