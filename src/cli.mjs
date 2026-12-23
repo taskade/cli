@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { CLIENTS, DEFAULT_SERVER_URL, RUN, findClient } from "./clients.mjs";
 import { doctor } from "./doctor.mjs";
-import { plug, redact } from "./plug.mjs";
+import { plug, printResult, redact } from "./plug.mjs";
 
 export const VERSION = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
@@ -23,7 +23,7 @@ const FLAGS = {
 };
 
 const COMMAND_FLAGS = {
-  plug: ["yes", "print", "project", "token"],
+  plug: ["yes", "print", "project", "token", "json"],
   doctor: ["json", "verbose"],
 };
 
@@ -56,6 +56,10 @@ PLUG OPTIONS
   --project   Write the project file of this folder, not the user file.
   --token     Send a personal access token from TASKADE_TOKEN in a header,
               for a machine that cannot sign in with a browser.
+  --json      Print one JSON object, for an agent or a script. Ask no question.
+              Change nothing without --yes. "action" names the result: listed,
+              preview, applied, already_connected, command_missing, manual or
+              failed.
 
 DOCTOR OPTIONS
   --json      Print the result as JSON.
@@ -76,21 +80,26 @@ Most people need no CLI. Paste this into your agent:
 `;
 }
 
+/**
+ * Split the arguments into options and words. `error` is about the first wrong argument.
+ * The rest is still read, so that `main` knows the command and sees --json.
+ */
 export function parseArgs(argv) {
   const opts = {};
   const positionals = [];
+  let error;
   for (const arg of argv) {
-    if (arg.startsWith("--token=")) return { error: TOKEN_REFUSAL };
-    if (/^tskdp_/i.test(arg)) return { error: TOKEN_REFUSAL };
-    if (arg.startsWith("-")) {
+    if (arg.startsWith("--token=") || /^tskdp_/i.test(arg)) {
+      error ??= TOKEN_REFUSAL;
+    } else if (arg.startsWith("-")) {
       const flag = FLAGS[arg];
-      if (!flag) return { error: `Unknown option: ${arg}` };
-      opts[flag] = true;
+      if (flag) opts[flag] = true;
+      else error ??= `Unknown option: ${arg}`;
     } else {
       positionals.push(arg);
     }
   }
-  return { opts, positionals };
+  return { opts, positionals, error };
 }
 
 /**
@@ -100,46 +109,38 @@ export function parseArgs(argv) {
  */
 export async function main(argv, io) {
   io = { version: VERSION, ...io };
-  const parsed = parseArgs(argv);
-  if (parsed.error) {
-    io.stderr.write(redact(parsed.error) + "\n");
+  const { opts, positionals, error } = parseArgs(argv);
+  const [command, ...rest] = positionals;
+  const name = { connect: "plug", whoami: "doctor" }[command] || command;
+  // `plug --json` gives one object on stdout for a wrong argument too.
+  const refuse = (text) => {
+    if (name === "plug" && opts.json) {
+      const client = findClient(rest[0])?.id ?? null;
+      printResult(io, { ok: false, client, action: "failed", changed: false, error: text });
+    } else {
+      io.stderr.write(text + "\n");
+    }
     return 1;
-  }
-  const { opts, positionals } = parsed;
+  };
+
+  if (error) return refuse(redact(error));
   if (opts.version) {
     io.stdout.write(VERSION + "\n");
     return 0;
   }
-  const [command, ...rest] = positionals;
   if (opts.help || command === undefined || command === "help") {
     io.stdout.write(helpText());
     return 0;
   }
 
-  const name = { connect: "plug", whoami: "doctor" }[command] || command;
-  if (!COMMAND_FLAGS[name]) {
-    io.stderr.write(`Unknown command: ${redact(command)}\nRun "${RUN} help" to see the commands.\n`);
-    return 1;
-  }
+  if (!COMMAND_FLAGS[name]) return refuse(`Unknown command: ${redact(command)}\nRun "${RUN} help" to see the commands.`);
   const wrong = Object.keys(opts).find((flag) => !COMMAND_FLAGS[name].includes(flag));
-  if (wrong) {
-    io.stderr.write(`The option --${wrong} does not apply to ${command}.\n`);
-    return 1;
-  }
+  if (wrong) return refuse(`The option --${wrong} does not apply to ${command}.`);
   // With --token, a word that is not a client name can be the token itself. Do not echo it.
-  if (opts.token && (rest.length > 1 || (rest[0] && !findClient(rest[0])))) {
-    io.stderr.write(TOKEN_REFUSAL + "\n");
-    return 1;
-  }
+  if (opts.token && (rest.length > 1 || (rest[0] && !findClient(rest[0])))) return refuse(TOKEN_REFUSAL);
   const maxArgs = name === "plug" ? 1 : 0;
-  if (rest.length > maxArgs) {
-    io.stderr.write(`Too many arguments for ${command}: ${redact(rest.slice(maxArgs).join(" "))}\n`);
-    return 1;
-  }
-  if (opts.print && opts.yes) {
-    io.stderr.write("Use --print or --yes, not both.\n");
-    return 1;
-  }
+  if (rest.length > maxArgs) return refuse(`Too many arguments for ${command}: ${redact(rest.slice(maxArgs).join(" "))}`);
+  if (opts.print && opts.yes) return refuse("Use --print or --yes, not both.");
 
   if (name === "plug") return plug(io, { ...opts, client: rest[0] });
   return doctor(io, opts);

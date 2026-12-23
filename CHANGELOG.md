@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+
+- `plug --json` prints one JSON object on stdout in place of the text, for an agent or a script. `action` names the result: `listed`, `preview`, `applied`, `already_connected`, `command_missing`, `manual` or `failed`. It asks no question, and it changes nothing without `--yes`. The output of a client command goes to stderr. (#19)
+- After a change, `plug` prints one prompt to try and the command that adds the Taskade skills. For Claude Desktop, it prints the prompt after the steps. (#19)
+- `doctor` sends the header `User-Agent: taskade-cli/<version>` with each request. (#19)
+
+### Changed
+
+- The last line of a failed `doctor` no longer promises a `Next:` line. Some failed checks have none. (#19)
+
+### Fixed
+
+- With `--token`, `plug` masks the token in the output of a client command. This closes the known issue of 0.2.4. (#19)
+- `plug claude-code` and `doctor` follow `CLAUDE_CONFIG_DIR`, which moves the user file of Claude Code. With this variable, `doctor` found no server in a client that had one. (#19)
+- `plug codex` says that the server is added when `codex mcp add` adds it and then the sign-in fails. (#19)
+- `plug claude-code` says that the old entry is removed when `claude mcp add` fails after the removal. With `--json`, `next` gives the command that adds the new entry. (#19)
+- `plug claude-desktop` no longer crashes when the clipboard command ends before it reads the URL. (#19)
+
 ## 0.2.4
 
 Versions 0.2.1, 0.2.2 and 0.2.3 were never published to npm. This version carries their changes too.

@@ -14,7 +14,8 @@ export const CLI = join(here, "..", "bin", "cli.mjs");
 const FAKE = join(here, "fixtures", "fake-client.mjs");
 const IS_WINDOWS = process.platform === "win32";
 
-const SCRUB = /^(path|home|userprofile|appdata|localappdata|xdg_config_home|codex_home|taskade_token|taskade_mcp_url|wayland_display|display)$/i;
+const SCRUB =
+  /^(path|home|userprofile|appdata|localappdata|xdg_config_home|codex_home|claude_config_dir|taskade_token|taskade_mcp_url|wayland_display|display)$/i;
 
 /** A temporary folder with home/, work/ (the current folder) and bin/ (the only PATH entry). */
 export function sandbox(t) {

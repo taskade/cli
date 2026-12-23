@@ -62,11 +62,13 @@ function quoteForCmd(arg) {
  * Run a command with the terminal of the user. Returns the exit code and,
  * when `capture` is true, the text that the command wrote to stdout.
  * The captured text is also shown to the user as it arrives.
+ * `toStderr` sends the stdout of the command to our stderr (file descriptor 2).
+ * `filter` changes each line of stdout and stderr before it is shown, to hide a secret.
  */
-export function runCommand(io, file, args, { capture = false } = {}) {
+export function runCommand(io, file, args, { capture = false, toStderr = false, filter = null } = {}) {
   return new Promise((resolve) => {
     let child;
-    const stdio = ["inherit", capture ? "pipe" : "inherit", "inherit"];
+    const stdio = ["inherit", capture || filter ? "pipe" : toStderr ? 2 : "inherit", filter ? "pipe" : "inherit"];
     // Windows runs a .cmd or .bat file only through cmd.exe.
     if (io.platform === "win32" && /\.(cmd|bat)$/i.test(file)) {
       if ([file, ...args].some((a) => CMD_UNSAFE.test(a))) {
@@ -79,15 +81,33 @@ export function runCommand(io, file, args, { capture = false } = {}) {
       child = spawn(file, args, { env: io.env, cwd: io.cwd, stdio });
     }
     let out = "";
-    if (capture) {
-      child.stdout.setEncoding("utf8");
-      child.stdout.on("data", (chunk) => {
-        out += chunk;
-        io.stdout.write(chunk);
-      });
+    // Only a pipe gives a stream here. In the other cases, the child writes to our own file descriptor.
+    if (child.stdout) {
+      showOutput(child.stdout, toStderr ? io.stderr : io.stdout, filter);
+      child.stdout.on("data", (chunk) => (out += chunk));
     }
+    if (child.stderr) showOutput(child.stderr, io.stderr, filter);
     child.on("error", (err) => resolve({ code: -1, out, error: err.message }));
     child.on("close", (code) => resolve({ code: code ?? -1, out }));
+  });
+}
+
+/** Write the output of a child to `target` as it arrives, through `filter` when there is one. */
+function showOutput(stream, target, filter) {
+  stream.setEncoding("utf8");
+  if (!filter) {
+    stream.on("data", (chunk) => target.write(chunk));
+    return;
+  }
+  // A chunk can end inside a secret, so hold the last line until it is complete.
+  let rest = "";
+  stream.on("data", (chunk) => {
+    const lines = (rest + chunk).split("\n");
+    rest = lines.pop();
+    for (const line of lines) target.write(filter(line) + "\n");
+  });
+  stream.on("end", () => {
+    if (rest) target.write(filter(rest));
   });
 }
 
@@ -116,6 +136,8 @@ export async function copyToClipboard(io, text) {
       });
       child.on("error", () => resolve(false));
       child.on("close", (code) => resolve(code === 0));
+      // A command can end before it reads the text, for example xclip with no display.
+      child.stdin.on("error", () => resolve(false));
       child.stdin.end(text);
     });
     if (ok) return name;

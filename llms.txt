@@ -5,8 +5,8 @@
 The server is https://www.taskade.com/mcp. It works on every Taskade plan, Free included. The sign-in opens in the browser and needs no token. The CLI needs Node.js 18 or later and has no dependencies.
 
 - `npx -y @taskade/cli plug`: list the MCP clients on this machine. It changes nothing.
-- `npx -y @taskade/cli plug <client> --print`: show the change for one client. It changes nothing.
-- `npx -y @taskade/cli plug <client> --yes`: apply the change with no question. Run it only after the user agrees.
+- `npx -y @taskade/cli plug <client> --json`: show the change for one client as one JSON object. It changes nothing.
+- `npx -y @taskade/cli plug <client> --yes --json`: apply the change with no question. Run it only after the user agrees.
 - `npx -y @taskade/cli doctor`: check why a connection fails. It changes nothing.
 
 The clients are `claude-code`, `codex`, `cursor`, `vscode` and `claude-desktop`.

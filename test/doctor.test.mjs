@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -7,6 +7,7 @@ import { downUrl, fakeMcpServer, runCli, sandbox } from "./helpers.mjs";
 
 const GOOD = "tskdp_good_token_123";
 const BAD = "tskdp_fake_token_000000";
+const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
 test("doctor with no token: the server answers 401 with sign-in metadata", async (t) => {
   const box = sandbox(t);
@@ -268,4 +269,42 @@ test("doctor reports an invalid authorization server URL and runs the other chec
   assert.equal(failed[0].group, "server");
   assert.match(failed[0].message, /invalid authorization_servers URL: not-a-url\.$/);
   assert.ok(result.checks.some((c) => c.group === "clients"), "the client checks still run");
+});
+
+test("each request of doctor names the CLI in the User-Agent", async (t) => {
+  const box = sandbox(t);
+  const server = await fakeMcpServer(t);
+  const r = await runCli(box, ["doctor"], { TASKADE_MCP_URL: server.url, TASKADE_TOKEN: GOOD });
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.deepEqual(
+    server.requests.map((q) => `${q.method} ${q.url} ${q.headers["user-agent"]}`),
+    [
+      `POST /mcp taskade-cli/${version}`,
+      `GET /mcp/.well-known/oauth-protected-resource taskade-cli/${version}`,
+      `GET /.well-known/oauth-authorization-server taskade-cli/${version}`,
+      `POST /mcp taskade-cli/${version}`,
+      `POST /mcp taskade-cli/${version}`,
+      `POST /mcp taskade-cli/${version}`,
+      `DELETE /mcp taskade-cli/${version}`,
+    ],
+  );
+});
+
+test("the last line of a failed doctor does not promise a Next line", async (t) => {
+  const box = sandbox(t);
+  // A redirect of the token request is one of the failed checks with no next step.
+  const server = createServer((req, res) => {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    if (req.headers.authorization) res.writeHead(307, { location: `${base}/other` });
+    else res.writeHead(401, { "www-authenticate": `Bearer resource_metadata="${base}/meta"` });
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const env = { TASKADE_MCP_URL: `http://127.0.0.1:${server.address().port}/mcp`, TASKADE_TOKEN: GOOD };
+  const { checks } = JSON.parse((await runCli(box, ["doctor", "--json"], env)).stdout);
+  assert.ok(checks.some((c) => c.status === "fail" && !c.next));
+  const r = await runCli(box, ["doctor"], env);
+  assert.equal(r.code, 1);
+  assert.ok(r.stdout.endsWith("\nA check failed. Read each fail line. A Next line gives the step when the CLI knows one.\n"));
 });
