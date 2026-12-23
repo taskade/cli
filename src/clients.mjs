@@ -192,8 +192,8 @@ function claudePlugins(io) {
   const enabled = Object.assign({}, ...settings.map((s) => s.plugins));
   const installed = readConfig(join(root, "installed_plugins.json"), "plugins").data?.plugins || {};
   // The servers that the user turned off for this project with /mcp. On Windows, the key has forward slashes.
-  const key = io.platform === "win32" ? project.replaceAll("\\", "/") : project;
-  const off = [].concat(readConfig(claudeUserFile(io), "projects").data?.projects?.[key]?.disabledMcpServers);
+  const projectKey = io.platform === "win32" ? project.replaceAll("\\", "/") : project;
+  const off = [].concat(readConfig(claudeUserFile(io), "projects").data?.projects?.[projectKey]?.disabledMcpServers);
   const plugins = [];
   for (const id of Object.keys(enabled).filter((key) => enabled[key] === true)) {
     const installs = [installed[id]].flat().filter((i) => typeof i?.installPath === "string");
@@ -223,7 +223,8 @@ function addToml(config, file) {
   // An object with no prototype, so that a file can use each name as a key.
   const open = (from, path) => path.reduce((table, key) => (table[key] = typeof table[key] === "object" ? table[key] : Object.create(null)), from);
   let table = config;
-  for (const line of text.split(/\r?\n/)) {
+  // A string of many lines can hold a line that looks like a table.
+  for (const line of text.replace(/"""[\s\S]*?"""|'''[\s\S]*?'''/g, '""').split(/\r?\n/)) {
     const [, header, key, value] = /^\s*(?:\[([^[\]]+)\]|([^=[\]#]+?)\s*=\s*(true|false|"[^"]*"|'[^']*')\s*(?:#.*)?$)/.exec(line) || [];
     if (header) table = open(config, keys(header));
     else if (/^\s*\[/.test(line)) table = Object.create(null);
@@ -235,6 +236,24 @@ function addToml(config, file) {
   return config;
 }
 
+/**
+ * Compare two versions as Codex does: as SemVer, or as plain text when one of them is not a SemVer version.
+ * The key of a version sorts as text: all numbers have the same length, a word comes after a number,
+ * and a release ("~") comes after its pre-releases ("-").
+ */
+export function compareVersions(a, b) {
+  const pad = (number) => number.padStart(20, "0");
+  const key = (version) => {
+    const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([\dA-Za-z.-]+))?(?:\+[\dA-Za-z.-]+)?$/.exec(version);
+    if (!match) return null;
+    const pre = match[4]?.split(".").map((part) => (/^\d+$/.test(part) ? `0${pad(part)}` : `1${part}`));
+    return match.slice(1, 4).map(pad).join(".") + (pre ? `-${pre.join(" ")}` : "~");
+  };
+  const order = (x, y) => (x < y ? -1 : Number(x > y));
+  const [x, y] = [key(a), key(b)];
+  return (x && y && order(x, y)) || order(a, b);
+}
+
 /** The folder of an installed Codex plugin: the version "local", or the highest version. */
 function codexPluginRoot(dir) {
   let versions;
@@ -243,11 +262,8 @@ function codexPluginRoot(dir) {
   } catch {
     return null;
   }
-  const compare = (a, b) => a.localeCompare(b, "en", { numeric: true });
-  // 1.0.0 is higher than 1.0.0-beta.
-  versions.sort((a, b) => compare(a.split("-")[0], b.split("-")[0]) || b.split("-").length - a.split("-").length || compare(a, b));
   if (!versions.length) return null;
-  return join(dir, versions.includes("local") ? "local" : versions.at(-1));
+  return join(dir, versions.includes("local") ? "local" : versions.sort(compareVersions).at(-1));
 }
 
 /**
@@ -260,7 +276,10 @@ function codexPlugins(io) {
   const here = addToml(Object.create(null), file);
   // Codex adds each .codex/config.toml from the root of the checkout down to this folder, when the user trusts the project.
   const { folders, main } = checkout(io.cwd);
-  const trusted = (folder) => [folder, folders[0], main].map((f) => user.projects?.[f]?.trust_level).find(Boolean) === "trusted";
+  // On Windows, Codex writes the folder of a project in lower case.
+  const key = (folder) => (io.platform === "win32" ? folder.toLowerCase() : folder);
+  const trust = new Map(Object.entries(user.projects || {}).map(([folder, project]) => [key(folder), project.trust_level]));
+  const trusted = (folder) => [folder, folders[0], main].map((f) => trust.get(key(f))).find(Boolean) === "trusted";
   for (const folder of folders.filter(trusted)) addToml(here, join(folder, ".codex", "config.toml"));
   // A plugin in the config is on until a key turns off the plugin, one of its servers, or all plugins.
   const isOn = (config, id, server) => {
@@ -275,7 +294,11 @@ function codexPlugins(io) {
     // Codex reads mcp.json of a plugin in the Agent Plugins format, and .mcp.json of each other plugin.
     const schema = readConfig(join(root, "plugin.json")).data?.$schema;
     const servers = /^https:\/\/agent-plugins\.org\/schemas\//.test(schema) ? "mcp.json" : ".mcp.json";
-    const scope = (server) => (!isOn(here, id, server) ? null : isOn(user, id, server) ? "user" : "project");
+    const scope = (server) => {
+      // An entry with the same name hides the server of the plugin.
+      if (here.mcp_servers?.[server] || !isOn(here, id, server)) return null;
+      return isOn(user, id, server) ? "user" : "project";
+    };
     plugins.push({ plugin: id, file: join(root, servers), scope });
   }
   return plugins;

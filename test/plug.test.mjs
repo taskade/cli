@@ -639,21 +639,24 @@ test("codex with an equal entry in config.toml runs nothing", async (t) => {
   assert.deepEqual(calls(box, "codex"), []);
 });
 
-test("codex adds an entry when the plugin or its server is off, and when only this project turns the plugin on", async (t) => {
+test("codex adds an entry when the plugin does not give the server, or only in this project", async (t) => {
   const box = sandbox(t);
   fakeCommand(box, "codex");
   const { root } = gitFolders(box);
   const table = '[plugins."taskade@taskade-skills"]\n';
+  const trust = `\n[projects.'${root}']\ntrust_level = "trusted"\n`;
   mkdirSync(join(root, ".codex"));
-  writeFileSync(join(root, ".codex", "config.toml"), table);
-  for (const config of [
-    `${table}enabled = false\n`,
-    `${table}\n[plugins."taskade@taskade-skills".mcp_servers.taskade]\nenabled = false\n`,
-    `${table}\n[features]\nplugins = false\n`,
-    `[projects.'${root}']\ntrust_level = "trusted"\n`,
+  // The user file and the project file.
+  for (const [config, project] of [
+    [`${table}enabled = false\n`, ""],
+    [`${table}\n[plugins."taskade@taskade-skills".mcp_servers.taskade]\nenabled = false\n`, ""],
+    [`${table}\n[features]\nplugins = false\n`, ""],
+    [trust, table],
+    [table + trust, '[mcp_servers.taskade]\nurl = "https://old.example.com/mcp"\n'],
   ]) {
     codexPlugin(box, { url: SERVER, config });
-    assert.equal((await plugJson(box, ["codex"])).action, "preview", config);
+    writeFileSync(join(root, ".codex", "config.toml"), project);
+    assert.equal((await plugJson(box, ["codex"])).action, "preview", JSON.stringify([config, project]));
   }
   assert.deepEqual(calls(box, "codex"), []);
 });

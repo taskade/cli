@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, wri
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { compareVersions } from "../src/clients.mjs";
 import { calls, claudePlugin, codexPlugin, downUrl, fakeCommand, fakeMcpServer, gitFolders, runCli, runInTerminal, sandbox } from "./helpers.mjs";
 
 const GOOD = "tskdp_good_token_123";
@@ -340,6 +341,7 @@ test("doctor names the command of an entry with no URL, and never its token", as
 
 // A server that a plugin gives
 
+const WINDOWS = process.platform === "win32";
 const PLUGIN = "taskade@taskade-skills";
 const NOT_FOUND = {
   "Claude Code": ["--    Claude Code: installed, no taskade server found.", "      Next: npx @taskade/cli plug claude-code"],
@@ -553,6 +555,8 @@ test("doctor names no Codex plugin that is off, not installed, or for another se
     "its server is off": () => codexPlugin(box, { url: server.url, config: `${TABLE}enabled = true\n\n${POLICY}enabled = false\n` }),
     "all plugins are off": () => codexPlugin(box, { url: server.url, config: `${TABLE}\n[features]\nplugins = false\n` }),
     "all plugins are off, with a dotted key": () => codexPlugin(box, { url: server.url, config: `features.plugins = false\n${TABLE}` }),
+    "all plugins are off, after a string of many lines": () =>
+      codexPlugin(box, { url: server.url, config: `instructions = """\n[note]\n"""\nfeatures.plugins = false\n${TABLE}` }),
     "another server URL": () => codexPlugin(box, { url: "https://example.com/mcp" }),
     "on, but not installed": () => rmSync(join(dirname(codexPlugin(box, { url: server.url }).config), "plugins"), { recursive: true }),
   })) {
@@ -561,21 +565,28 @@ test("doctor names no Codex plugin that is off, not installed, or for another se
   }
 });
 
+test("versions sort in the order of Codex", () => {
+  const semver = [
+    ...["0.9.1", "0.10.4", "1.0.0-1", "1.0.0--a", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-alpha-x", "1.0.0-beta"],
+    ...["1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0-rc-1", "1.0.0", "1.0.0+a", "1.0.0+b", "1.0.1"],
+  ];
+  assert.deepEqual([...semver].reverse().sort(compareVersions), semver);
+  // Plain text, because one of the two is not a SemVer version.
+  for (const pair of [["v1.10.0", "v1.9.0"], ["01.2.3", "1.0.0"], ["1.0", "1.0.0"], ["0.10.4", "nightly"]]) {
+    assert.deepEqual([...pair].reverse().sort(compareVersions), pair);
+  }
+});
+
 test("doctor reads the version and the server file that Codex loads", async (t) => {
   const server = await fakeMcpServer(t);
-  const other = "https://example.com/mcp";
-  // The version with the Taskade server, the other version, and the version that Codex loads.
-  for (const [taskade, rest, loaded] of [
-    ["0.10.4", "0.9.1", "0.10.4"],
-    ["0.9.1", "0.10.4", "0.10.4"],
-    ["local", "v9.0.0", "local"],
-    ["1.0.0", "1.0.0-beta.2", "1.0.0"],
-  ]) {
-    const box = sandbox(t);
-    fakeCommand(box, "codex");
-    codexPlugin(box, { url: other, version: rest });
-    codexPlugin(box, { url: server.url, version: taskade });
-    await checkPlugin(box, server, "Codex", loaded === taskade ? "user" : null, `${taskade} beside ${rest}`);
+  // Codex loads the second version of each pair.
+  for (const [low, high] of [["0.9.1", "0.10.4"], ["v9.0.0", "local"]]) {
+    for (const version of [low, high]) {
+      const box = sandbox(t);
+      fakeCommand(box, "codex");
+      for (const v of [low, high]) codexPlugin(box, { url: v === version ? server.url : "https://example.com/mcp", version: v });
+      await checkPlugin(box, server, "Codex", version === high ? "user" : null, `the server is in ${version}`);
+    }
   }
   // Only a plugin in the Agent Plugins format keeps its servers in mcp.json.
   for (const agentPlugin of [true, false]) {
@@ -593,9 +604,11 @@ test("doctor follows the project files of Codex, and only when the user trusts t
   const server = await fakeMcpServer(t);
   fakeCommand(box, "codex");
   const { root, sub, worktree } = gitFolders(box);
-  const trust = (folder, level = "trusted") => `\n[projects.'${folder}']\ntrust_level = "${level}"\n`;
+  // On Windows, Codex writes the folder in lower case.
+  const trust = (folder, level = "trusted") => `\n[projects.'${WINDOWS ? folder.toLowerCase() : folder}']\ntrust_level = "${level}"\n`;
   const on = `${TABLE}enabled = true\n`;
   const off = `${TABLE}enabled = false\n`;
+  const entry = (name) => `[mcp_servers.${name}]\nurl = "https://old.example.com/mcp"\n`;
   // The user file, the project files, and the scope in the root, in the subfolder and in the worktree.
   for (const [config, files, scopes] of [
     [on, [[root, off]], ["user", "user", "user"]],
@@ -606,6 +619,10 @@ test("doctor follows the project files of Codex, and only when the user trusts t
     [on + trust(root) + trust(worktree, "untrusted"), [[worktree, off]], ["user", "user", "user"]],
     [on + trust(root), [[root, `${POLICY}enabled = false\n`]], [null, null, "user"]],
     [trust(root), [[root, on]], ["project", "project", null]],
+    // An entry of the project with the same name hides the server of the plugin.
+    [on + trust(root), [[root, entry("taskade")]], [null, null, "user"]],
+    [on + trust(root), [[root, entry("other")]], ["user", "user", "user"]],
+    [on, [[root, entry("taskade")]], ["user", "user", "user"]],
   ]) {
     for (const folder of [root, sub, worktree]) rmSync(join(folder, ".codex"), { recursive: true, force: true });
     codexPlugin(box, { url: server.url, config });

@@ -382,9 +382,8 @@ function checkClient(io, client, add, url) {
   const places = clientEntries(io, client.id);
   const found = places.filter((p) => p.entry);
   const broken = places.filter((p) => p.error);
-  // Claude Code drops the server of a plugin when an entry has the same URL. Codex drops it when an entry has the same name.
-  const dropped = found.some((p) => client.id === "codex" || p.entry.url === url);
-  if (!dropped) found.push(...pluginServers(io, client.id, url));
+  // Claude Code drops the server of a plugin when an entry has the same URL.
+  if (!found.some((p) => p.entry.url === url)) found.push(...pluginServers(io, client.id, url));
   for (const p of broken) {
     add("clients", "fail", `${client.name}: ${tildify(io, p.file)}: ${p.error}.`, "Fix the file. The client cannot read it either.");
   }
