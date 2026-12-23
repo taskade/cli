@@ -123,7 +123,7 @@ test("a wrong argument outside plug stays text on stderr, also with --json", asy
   }
 });
 
-test("the help and the docs name each client and each action", () => {
+test("the help, README.md and AGENTS.md name each client and each action, and llms.txt names each client", () => {
   const actions = ["listed", "preview", "applied", "already_connected", "command_missing", "manual", "failed"];
   for (const word of [...CLIENTS.map((c) => c.id), ...actions]) assert.ok(helpText().includes(word), `help: ${word}`);
   for (const name of ["README.md", "AGENTS.md", "llms.txt"]) {

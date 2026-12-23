@@ -853,6 +853,7 @@ test("a failed add after a removed entry says so, and changed is true", async (t
   const result = await plugJson(box, ["claude-code", "--yes"], env);
   assert.equal(result.action, "failed");
   assert.equal(result.changed, true);
+  assert.equal(result.next, "To add the new entry, run: npx -y @taskade/cli plug claude-code --yes --json");
 
   const first = await plugJson(box, ["claude-code", "--yes"], { FAKE_CLAUDE_EXIT: "3" });
   assert.match(first.error, /claude mcp remove failed/);

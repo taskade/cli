@@ -208,7 +208,7 @@ function tokenWarning(ctx, file, isProject) {
   return sentence(lines.join(" "));
 }
 
-/** The last lines after a change: one prompt to try, and the Taskade skills. */
+/** The last lines after a change, or after the steps of Claude Desktop: one prompt to try, and the Taskade skills. */
 function firstSteps(out, client) {
   out("Then try this prompt in your agent:");
   out(`  ${FIRST_PROMPT}`);
@@ -288,8 +288,9 @@ async function plugClaudeCode(ctx) {
   const added = await run(bin, args);
   noteChange(added.code);
   if (added.code !== 0) {
-    const lost = existing ? " The old taskade entry is already removed." : "";
-    return fail(`claude mcp add failed (${added.error || `exit code ${added.code}`}).${lost}`);
+    const text = `claude mcp add failed (${added.error || `exit code ${added.code}`}).`;
+    if (!existing) return fail(text);
+    return fail(`${text} The old taskade entry is already removed.`, { next: `To add the new entry, run: ${ctx.apply}` });
   }
   out(`Done. ${signIn}`);
   return ctx.applied({ next: sentence(signIn) });
