@@ -33,11 +33,20 @@ export function serverUrl(io) {
   return raw;
 }
 
+/**
+ * `project` and `token` say if `plug` takes --project and --token for the client.
+ * `remove` and `removeProject` tell how to remove the server. The CLI removes nothing itself.
+ * `help --json` prints these facts, and the result of `applied` holds the text for its scope.
+ */
 export const CLIENTS = [
   {
     id: "claude-code",
     name: "Claude Code",
     aliases: ["claude"],
+    project: true,
+    token: true,
+    remove: `Run: claude mcp remove --scope user ${SERVER_NAME}`,
+    removeProject: `Run: claude mcp remove --scope project ${SERVER_NAME}`,
     // Command, scopes, ~/.claude.json and .mcp.json: https://code.claude.com/docs/en/mcp
     docs: "https://code.claude.com/docs/en/mcp",
     detect: (io) => Boolean(which(io, "claude")),
@@ -46,6 +55,9 @@ export const CLIENTS = [
     id: "claude-desktop",
     name: "Claude Desktop",
     aliases: [],
+    project: false,
+    token: false,
+    remove: "Open Customize, then Connectors. In the menu of the Taskade connector, select Remove.",
     // A remote server is a custom connector in the app, not an entry in a file:
     // https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp
     docs: "https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp",
@@ -63,6 +75,11 @@ export const CLIENTS = [
     // The editor has a new name. The id, the command and the config paths keep the old one.
     name: "Grok Build (formerly Cursor)",
     aliases: [],
+    project: true,
+    token: true,
+    // A new file has no backup copy, so the text names only the step that always works. `backup` in the result names the copy.
+    remove: `Delete the ${SERVER_NAME} entry from ~/.cursor/mcp.json.`,
+    removeProject: `Delete the ${SERVER_NAME} entry from .cursor/mcp.json in the project folder.`,
     // ~/.cursor/mcp.json and .cursor/mcp.json, a remote server has "url": https://cursor.com/docs/context/mcp
     docs: "https://cursor.com/docs/context/mcp",
     detect: (io) => Boolean(which(io, "cursor")) || exists(join(homeDir(io), ".cursor")),
@@ -71,6 +88,9 @@ export const CLIENTS = [
     id: "codex",
     name: "Codex",
     aliases: [],
+    project: false,
+    token: true,
+    remove: `Run: codex mcp remove ${SERVER_NAME}`,
     // `codex mcp add <name> --url`, `codex mcp login`, ~/.codex/config.toml: https://developers.openai.com/codex/mcp
     // --bearer-token-env-var: https://github.com/openai/codex/blob/main/codex-rs/cli/src/mcp_cmd.rs
     docs: "https://developers.openai.com/codex/mcp",
@@ -80,6 +100,10 @@ export const CLIENTS = [
     id: "vscode",
     name: "VS Code",
     aliases: ["code"],
+    project: true,
+    token: true,
+    remove: `Run MCP: Open User Configuration, then delete the ${SERVER_NAME} entry.`,
+    removeProject: `Delete the ${SERVER_NAME} entry from .vscode/mcp.json in the project folder.`,
     // .vscode/mcp.json with "servers" and "type": "http", and `code --add-mcp`:
     // https://code.visualstudio.com/docs/copilot/reference/mcp-configuration
     docs: "https://code.visualstudio.com/docs/copilot/reference/mcp-configuration",

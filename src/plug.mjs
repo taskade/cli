@@ -25,6 +25,50 @@ import { copyToClipboard, getEnv, homeDir, mask, runCommand, tildify, which } fr
 const FIRST_PROMPT = "Show me what is in my Taskade workspace and what you can do for me.";
 
 /**
+ * Each `action` of a result of `plug --json`: what happened, what an agent does next, and the exit code.
+ * `help --json` prints this list, the text help names each action, and AGENTS.md holds the same rows.
+ */
+export const ACTIONS = [
+  { action: "listed", exitCode: 0, meaning: "You gave no client name.", then: "Pick a client from `clients` where `found` is true." },
+  {
+    action: "preview",
+    exitCode: 0,
+    meaning: "Nothing changed. `commands` or `block` is the change.",
+    then: "Tell the user the change. Ask the user, then run `apply`.",
+  },
+  {
+    action: "applied",
+    exitCode: 0,
+    meaning: "The client has the server.",
+    then: "Tell the user the `next` step, then offer `firstPrompt`. `remove` tells how to remove the server.",
+  },
+  {
+    action: "already_connected",
+    exitCode: 0,
+    meaning: "The client had an equal entry, or a plugin gives the server.",
+    then: "When the tools do not show, tell the user the `next` step.",
+  },
+  {
+    action: "command_missing",
+    exitCode: 0,
+    meaning: "The command of the client is not on PATH.",
+    then: "Tell the user the `next` step. After that step, ask the user, then run `apply`.",
+  },
+  {
+    action: "manual",
+    exitCode: 0,
+    meaning: "Only the user can add the server.",
+    then: "Give the `link`. If it does not open the form, give the `steps`. Then offer `firstPrompt`.",
+  },
+  {
+    action: "failed",
+    exitCode: 1,
+    meaning: "`error` tells you why.",
+    then: "When `changed` is true, a part of the change is in place. Do the `next` step when there is one.",
+  },
+];
+
+/**
  * Replace every Bearer value and every Taskade token in a text with its first 6 characters.
  * An entry of the local package keeps the token in "env", with no Bearer word.
  */
@@ -119,7 +163,9 @@ async function connect(base) {
 
   const client = findClient(opts.client);
   if (!client) {
-    return fail(`Unknown client: ${opts.client}\nKnown clients: ${CLIENTS.map((c) => c.id).join(", ")}\n${CURSOR_NOTE}`);
+    return fail(`Unknown client: ${opts.client}\nKnown clients: ${CLIENTS.map((c) => c.id).join(", ")}\n${CURSOR_NOTE}`, {
+      next: `To list the clients, run: ${RUN_NO_QUESTION} plug --json`,
+    });
   }
   note({ client: client.id });
 
@@ -141,9 +187,14 @@ async function connect(base) {
         "--token reads the token from TASKADE_TOKEN, and TASKADE_TOKEN is not set.\n" +
           `Create a token at ${TOKEN_PAGE}\n` +
           "Then set TASKADE_TOKEN to it, and run the command again.",
+        { next: `Ask the user to create a token at ${TOKEN_PAGE} and to set TASKADE_TOKEN. Then run the same command again.` },
       );
     }
-    if (/\s/.test(token)) return fail("TASKADE_TOKEN holds a space or a line break. Set it to the token only.");
+    if (/\s/.test(token)) {
+      return fail("TASKADE_TOKEN holds a space or a line break. Set it to the token only.", {
+        next: "Ask the user to set TASKADE_TOKEN to the token only. Then run the same command again.",
+      });
+    }
   }
 
   // --json never asks. An agent can run in a terminal where nobody answers.
@@ -156,7 +207,9 @@ async function connect(base) {
   };
   const applied = (fields) => {
     firstSteps(out, client);
-    return end("applied", { changed: true, ...fields, firstPrompt: FIRST_PROMPT });
+    // The CLI removes nothing. `remove` tells how to remove the server from the scope of this change.
+    const remove = (opts.project && client.removeProject) || client.remove;
+    return end("applied", { changed: true, ...fields, remove, firstPrompt: FIRST_PROMPT });
   };
   // Some versions of a client print the header that they store, so hide the token in their output.
   const run = (bin, args, options) =>
@@ -277,7 +330,7 @@ async function plugClaudeCode(ctx) {
   if (existing && deepEqual(existing, expected)) {
     out(`Claude Code already has this taskade server in ${tildify(io, file)}.`);
     out("Already connected. Nothing changed.");
-    if (token) return end("already_connected");
+    if (token) return end("already_connected", { next: signIn });
     out(signInAgain(signIn));
     return end("already_connected", { next: signInAgain(signIn) });
   }
@@ -359,8 +412,9 @@ async function plugCodex(ctx) {
     out(`Codex already has this taskade server in ${tildify(io, file)}.`);
     out("Already connected. Nothing changed.");
     if (token) {
-      out("Set TASKADE_TOKEN in the environment where Codex runs.");
-      return end("already_connected");
+      const next = "Set TASKADE_TOKEN in the environment where Codex runs.";
+      out(next);
+      return end("already_connected", { next });
     }
     const next = `If Codex asks you to sign in, run: ${commandLine("codex", login)}`;
     out(next);
@@ -533,7 +587,7 @@ async function plugJsonFile(ctx, { file, key, next }) {
   const equal = deepEqual(existing, entry) || (client.id === "cursor" && deepEqual(existing, { type: "http", ...entry }));
   if (existing && equal) {
     out("The file already has this taskade entry. Already connected. Nothing changed.");
-    if (token) return end("already_connected");
+    if (token) return end("already_connected", { next: sentence(next.join(" ")) });
     out(signInAgain(next.join("\n")));
     return end("already_connected", { next: signInAgain(next.join(" ")) });
   }

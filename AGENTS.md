@@ -10,6 +10,9 @@
 | The Taskade skills in an agent | The plugin in [taskade/skills](https://github.com/taskade/skills), which includes the server, or `npx skills add taskade/skills`, which adds only the skills |
 | One MCP client connected from a terminal | `npx -y @taskade/cli plug <client>` |
 | The reason why a connection fails | `npx -y @taskade/cli doctor` |
+| The state of each client on the machine | `npx -y @taskade/cli doctor --json` |
+| The Taskade server removed from a client | The step in "Remove the server" below. The CLI removes nothing. |
+| The commands, the options and the clients as data | `npx -y @taskade/cli help --json` |
 
 The clients are `claude-code` (alias `claude`), `codex`, `cursor`, `vscode` (alias `code`) and `claude-desktop`. The client `cursor` is Grok Build (formerly Cursor). The name of the argument and the config paths did not change.
 
@@ -30,7 +33,8 @@ The clients are `claude-code` (alias `claude`), `codex`, `cursor`, `vscode` (ali
 - Exit code 0 means that the CLI ended with no error. It does not mean that the client is connected. For `plug --json`, read `action`.
 - Exit code 1 means an error. Examples are a wrong argument, a failed client command, and a failed `doctor` check.
 - The hosted server works on every Taskade plan, Free included. On a Free workspace, the account of the user needs a verified email address.
-- Do not invent commands, options or clients. Run `npx -y @taskade/cli help` for the full list.
+- Do not invent commands, options or clients. Run `npx -y @taskade/cli help --json` for the full list as one JSON object. Without `--json`, `help` prints text.
+- The CLI has no command that removes a server. Do not try `unplug`, `remove` or `--remove`.
 
 ## Read the result of `plug --json`
 
@@ -39,8 +43,8 @@ The object is the only text on stdout. The output of a client command goes to st
 | `action` | What happened | What to do | Exit code |
 | --- | --- | --- | --- |
 | `listed` | You gave no client name. | Pick a client from `clients` where `found` is true. | 0 |
-| `preview` | Nothing changed. | Ask the user, then run `apply`. | 0 |
-| `applied` | The client has the server. | Tell the user the `next` step, then offer `firstPrompt`. | 0 |
+| `preview` | Nothing changed. `commands` or `block` is the change. | Tell the user the change. Ask the user, then run `apply`. | 0 |
+| `applied` | The client has the server. | Tell the user the `next` step, then offer `firstPrompt`. `remove` tells how to remove the server. | 0 |
 | `already_connected` | The client had an equal entry, or a plugin gives the server. | When the tools do not show, tell the user the `next` step. | 0 |
 | `command_missing` | The command of the client is not on PATH. | Tell the user the `next` step. After that step, ask the user, then run `apply`. | 0 |
 | `manual` | Only the user can add the server. | Give the `link`. If it does not open the form, give the `steps`. Then offer `firstPrompt`. | 0 |
@@ -50,10 +54,52 @@ The object is the only text on stdout. The output of a client command goes to st
 - `file` and `backup` are absolute paths. The mask can cut a path in the other texts, so take a path only from these two keys.
 - `plugin` is the id of the plugin that gives the server. The object then has no `file`, because the config file holds no entry.
 - With `--token`, `commands` and `block` show only the start of the token. Run `apply`, and do not copy them.
+- With `failed`, `next` is there for a wrong argument, an unknown client and a missing or wrong `TASKADE_TOKEN`. When `--token` fails because `TASKADE_TOKEN` is not set, ask the user to set it.
+- Before `plug <client> --token --yes`, run `doctor --json` with `TASKADE_TOKEN` set. The check of the group `token` tells you if the server accepts the token. `plug` does not test the token.
+- The CLI cannot see if the user signed in. After `applied` and `already_connected`, the sign-in in `next` is still a step of the user.
+
+## Read the result of `doctor --json`
+
+The object is `{ ok, server, checks }`. `doctor` changes nothing, so run it without a question to the user.
+
+- `ok` is true when no check has the status `fail`. It does not mean that a client is connected. Read the checks of the group `clients`.
+- Each check of the group `clients` has `client`, the id of the client. Take the client from this key, not from `message`.
+- `ok` for a client means that its `taskade` entry points at the server. The CLI cannot see if the user signed in. The check then has `signIn` with the value `"unknown"`. Tell the user that the client has the server, and that only the client shows the sign-in. Do not say that the client is connected.
+- In `message`, the words `(user, sign-in)` give the scope of the entry and its kind of access. `sign-in` means that the client signs in with the browser. `token` means that the entry sends a token.
+- `fail` for a client means a wrong address in the entry, or a config file that is not valid JSON.
+- `skip` for a client means that the client is not on the machine, or that the CLI found no `taskade` entry. A `next` on a `skip` check is an offer. Act on it only when the user wants Taskade in that client.
+- `preview` is the command for you: `npx -y @taskade/cli plug <client> --json`, with `--project` and `--token` when the entry needs them. It asks no question and changes nothing. Run it, then follow the table above.
+- `next` holds a command or a sentence for a person. The command has no `-y` and no `--json`. When the check has a `preview`, run the `preview`.
+- A failed check has no `preview` when `plug` alone cannot repair the state. Examples are an entry in the local scope of Claude Code, and a user file that is not valid JSON. Then do the `next` step first.
+- For the sign-in step of a client that has the entry, run `plug <client> --json`. Add `--project` when `message` names the scope `project`, because `plug` reads the user scope by default.
+- When that result is `already_connected`, `next` holds the sign-in step. With another result, do not apply it, because it adds a second entry. Tell the user to sign in in the client.
+- For `vscode`, the CLI reads only `.vscode/mcp.json` of the current folder. It cannot read the user profile, also when the project file has an entry.
+- For `claude-desktop`, the CLI cannot read the connectors. Ask the user to look in the app.
+- With `--verbose` and a token that the server accepts, `tools` holds the names of the tools.
+- With an option or an argument that `doctor` does not know, stdout is empty, stderr holds the error, and the exit code is 1.
+
+## Remove the server
+
+The CLI removes nothing. Tell the user the step, or do it after the user agrees. `help --json` holds the same steps in `remove` and `removeProject` of each client, and the result of `applied` holds the step for its scope in `remove`.
+
+| Client | Remove the server | After a change with `--project` |
+| --- | --- | --- |
+| `claude-code` | Run: `claude mcp remove --scope user taskade` | Run: `claude mcp remove --scope project taskade` |
+| `codex` | Run: `codex mcp remove taskade` | No project file. |
+| `cursor` | Delete the `taskade` entry from `~/.cursor/mcp.json`. | Delete the `taskade` entry from `.cursor/mcp.json` in the project folder. |
+| `vscode` | Run `MCP: Open User Configuration`, then delete the `taskade` entry. | Delete the `taskade` entry from `.vscode/mcp.json` in the project folder. |
+| `claude-desktop` | Open Customize, then Connectors. In the menu of the Taskade connector, select Remove. | No project file. |
+
+- When you edit a JSON config file, delete only the `taskade` entry. Keep each other server and each other key.
+- After `applied` for a JSON file that existed, `backup` names the copy of the file before the change. Restore it only when nothing else changed in the file after that.
+- A client can have the server in more than one place. `doctor --json` shows each entry that the CLI can read.
+- A removal does not end the sign-in that the client keeps. The user ends it in the client or in the Taskade account.
 
 ## Work on this repository
 
 - `bin/cli.mjs` starts the CLI. `src/cli.mjs` parses the arguments. `src/plug.mjs` and `src/doctor.mjs` hold the two main commands.
+- Four lists hold the facts of the CLI: `COMMANDS` in `src/cli.mjs`, `CLIENTS` in `src/clients.mjs`, `ACTIONS` in `src/plug.mjs` and `STATUSES` in `src/doctor.mjs`. The parser, the text help and `help --json` read them. Add a command, an option, an `action` or a `status` only there.
+- `help --json` prints one object and changes nothing. Never rename a key of it. A new key needs a row in `README.md`.
 - Add no dependency. Use only built-in modules that exist in Node.js 18.
 - In `src/`, read the environment from `io.env` with `getEnv`, never from `process.env`. The tests put a temporary HOME and PATH there.
 - When a client has its own command, use it: `claude mcp add`, `codex mcp add`, `code --add-mcp`. Edit a config file only when the client documents no command for that file.
@@ -63,6 +109,7 @@ The object is the only text on stdout. The output of a client command goes to st
 - In `src/plug.mjs`, `end`, `ctx.applied`, `ctx.preview` and `fail` set the `action` of the result. Each path must end in one of them, except a declined question, because `--json` never asks. When a step changes something and a later step can fail, set `changed` with `note` directly after that step. Never rename an `action` or a key. A new `action` needs a row in `README.md` and in this file.
 - In `src/plug.mjs`, run a client command with `ctx.run`. With `--token`, it sends the output of the command through `redact`. With `--json`, it sends the output to stderr.
 - In `src/doctor.mjs`, a check calls `add` and prints nothing. `doctor` changes nothing on the machine and starts no client command. Send each request with `request`, which adds the `User-Agent` header and the time limit.
+- In `src/doctor.mjs`, a check of a client gets `client` from `checkClient`. Give it a `preview` only when a `plug` command can repair the state. The text output shows neither key.
 - `pluginServers` in `src/clients.mjs` reads the plugins of a client from its files. Do not use `claude plugin list` for this, because it can write to the config of Claude Code.
 - Set `redirect: "manual"` on each request that carries the token, so that the token goes only to the server URL.
 - `isWrongAddress` in `src/doctor.mjs` compares the URL of each `taskade` entry with the server URL. Never send a request to the URL in a client config. That address can be wrong, and the entry can hold a token.
@@ -72,7 +119,7 @@ The object is the only text on stdout. The output of a client command goes to st
 
 To add a client:
 
-1. In `src/clients.mjs`, add the client to `CLIENTS`, with a link to its public MCP documentation. The help and the client list come from this array.
+1. In `src/clients.mjs`, add the client to `CLIENTS`, with a link to its public MCP documentation. The help and the client list come from this array. Set `project`, `token`, `remove` and, for a client with a project file, `removeProject`.
 2. In the same file, add its entry format to `expectedEntry` and its config files to `clientEntries`. `plug` uses the entry, and `doctor` reads the files. Make sure that `checkClient` in `src/doctor.mjs` knows the URL key and the token key of the entry.
 3. In `src/plug.mjs`, add a `case` to the `switch` in `connect`. Call `plugJsonFile` for a JSON file, or write a function like `plugCodex` for a client command.
-4. Add tests, and name the client in `README.md`, `AGENTS.md`, `llms.txt`, `context7.json` and `package.json`.
+4. Add tests, and name the client in `README.md`, `AGENTS.md`, `llms.txt`, `context7.json` and `package.json`. Add its row to the two tables that tell how to remove the server.

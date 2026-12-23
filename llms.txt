@@ -10,8 +10,12 @@ The official npm package is `@taskade/cli`, and its source is https://github.com
 - `npx -y @taskade/cli plug <client> --json`: show the change for one client as one JSON object. It changes nothing.
 - `npx -y @taskade/cli plug <client> --yes --json`: apply the change with no question. Run it only after the user agrees.
 - `npx -y @taskade/cli doctor`: check why a connection fails. It changes nothing.
+- `npx -y @taskade/cli doctor --json`: the same checks as one JSON object. Each check of a client has `client`, and `preview` holds the `plug` command that shows the change. `ok` does not mean that the user signed in.
+- `npx -y @taskade/cli help --json`: the commands, the options, the clients and each `action` as one JSON object. It also tells how to remove the server from each client.
 
 The clients are `claude-code`, `codex`, `cursor`, `vscode` and `claude-desktop`.
+
+In a result of `plug --json`, read `action`. Only `applied` and `already_connected` mean that the client has the server. Then give the user the `next` step, because the CLI cannot see if the user signed in. The CLI has no command that removes a server.
 
 ## Docs
 
