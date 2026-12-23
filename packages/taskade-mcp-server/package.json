@@ -1,0 +1,40 @@
+{
+  "name": "taskade-mcp-server",
+  "version": "0.1.0",
+  "description": "Alias of the official Taskade MCP server package, @taskade/mcp-server. Most clients need no package: add the hosted server https://www.taskade.com/mcp and sign in with OAuth. It works on every Taskade plan, Free included.",
+  "keywords": [
+    "taskade",
+    "mcp",
+    "model-context-protocol",
+    "alias"
+  ],
+  "homepage": "https://www.taskade.com/docs/mcp",
+  "bugs": {
+    "url": "https://github.com/taskade/mcp/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/taskade/cli.git",
+    "directory": "packages/taskade-mcp-server"
+  },
+  "license": "MIT",
+  "author": "Taskade <support@taskade.com> (https://www.taskade.com)",
+  "type": "module",
+  "bin": {
+    "taskade-mcp-server": "bin/cli.mjs"
+  },
+  "files": [
+    "bin/cli.mjs",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@taskade/mcp-server": "^1.1.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

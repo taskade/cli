@@ -1,0 +1,41 @@
+{
+  "name": "taskade-cli",
+  "version": "0.1.1",
+  "description": "Alias of the official Taskade CLI, @taskade/cli. It connects Claude Code, Codex, Grok Build (formerly Cursor), VS Code or Claude Desktop to the hosted Taskade MCP server, and checks the connection.",
+  "keywords": [
+    "taskade",
+    "cli",
+    "mcp",
+    "alias"
+  ],
+  "homepage": "https://github.com/taskade/cli",
+  "bugs": {
+    "url": "https://github.com/taskade/cli/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/taskade/cli.git",
+    "directory": "packages/taskade-cli"
+  },
+  "license": "MIT",
+  "author": "Taskade <support@taskade.com> (https://www.taskade.com)",
+  "type": "module",
+  "bin": {
+    "taskade-cli": "bin/cli.mjs",
+    "taskade": "bin/cli.mjs"
+  },
+  "files": [
+    "bin/cli.mjs",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@taskade/cli": ">=0.2.4 <1"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

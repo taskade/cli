@@ -205,6 +205,8 @@ Node.js 18 or later. The CLI has no dependencies.
 
 The design rules and the steps to add a client are in [AGENTS.md](AGENTS.md#work-on-this-repository).
 
+The sources of the npm entry package `taskade` and of the alias packages are in [packages/](packages/README.md).
+
 Run the tests with `npm test`. The tests use a temporary HOME and PATH, fake client commands, and a fake MCP server on `127.0.0.1`. They never touch the config of your machine.
 
 To release a version:
