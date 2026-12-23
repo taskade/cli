@@ -127,7 +127,7 @@ npx -y @taskade/cli plug cursor --yes --json
   "client": "cursor",
   "action": "applied",
   "changed": true,
-  "version": "0.3.4",
+  "version": "0.3.5",
   "file": "/home/you/.cursor/mcp.json",
   "block": {
     "mcpServers": {
@@ -153,7 +153,23 @@ npx -y @taskade/cli plug cursor --yes --json
 | `already_connected` | The client already has an equal `taskade` entry, or a plugin gives the server. The CLI cannot see if the user signed in. | 0 |
 | `command_missing` | The command of the client is not on your PATH. Do the `next` step, then run `apply`. | 0 |
 | `manual` | The CLI cannot add the server to Claude Desktop. Open the `link`, or do the `steps` in the app. | 0 |
-| `failed` | `error` tells you why. A wrong argument gives `failed` too. `next` gives the step when the CLI knows one. | 1 |
+| `failed` | `reason` names the cause, and `error` tells you why. A wrong argument gives `failed` too. `next` gives the step. | 1 |
+
+With `failed`, `reason` is one of these names:
+
+| `reason` | Cause | What to do |
+| --- | --- | --- |
+| `usage` | The command line is wrong: a command, an option, the number of arguments, or `--print` with `--yes`. | Read `help --json`, then correct the command. |
+| `token_in_command` | The command line holds a token. | Ask the user to set `TASKADE_TOKEN`. Then add `--token`, with no token in the command. |
+| `unknown_client` | The CLI does not know the client. | Pick an `id` from `clients` of `plug --json`. |
+| `not_supported` | The client does not take `--project` or `--token`. | Run the command without that option. |
+| `server_url` | `TASKADE_MCP_URL` is not a URL that the CLI accepts. | Ask the user to unset it, or to set it to an `https://` URL. |
+| `token_unusable` | `TASKADE_TOKEN` is not set, or it holds a space or a line break. | Ask the user to set it to the token only. Then run the same command again. |
+| `config_unreadable` | The CLI cannot read the config file, or the file is not valid JSON. | Fix the `file` with the user, or add the `block` to it by hand. |
+| `write_failed` | The CLI cannot write the config file. | Make sure that the user can write `file` and its folder. Then run the same command again. |
+| `client_command_failed` | The command of the client did not start, or it ended with an error. | Read `error` and the output of the command on stderr. Correct the cause, then do the `next` step. |
+| `sign_in_failed` | The client has the server, but the sign-in did not finish. | Tell the user to run the command in `next`. |
+| `unexpected` | The CLI has an error that it does not expect. | Run the same command again. If it fails again, open an issue with `error` and `version`. |
 
 - Only `applied` and `already_connected` mean that the client has the server. Exit code 0 alone does not.
 - `changed` is true when a config changed. With `failed`, it means that a part of the change is in place, for example a server with no sign-in.
@@ -165,8 +181,8 @@ npx -y @taskade/cli plug cursor --yes --json
 - `copied` tells you if the `link` is in the clipboard. Only `claude-desktop` with `--yes` has it.
 - `warning` tells you which file or profile will hold your token. `commands` and `block` show only the start of the token, so run `apply` and do not copy them.
 - `remove` tells you how to remove the server from the scope of the change. Only `applied` has it. The CLI removes nothing itself.
-- `next` is the next step. With `failed`, it is there for a wrong argument, an unknown client and a missing or wrong `TASKADE_TOKEN`.
-- A later version can add keys and `action` values. It does not rename the ones on this page. The text in `error`, `next`, `remove`, `steps` and `warning` can change.
+- `next` is the next step. Each `failed` result has it.
+- A later version can add keys, `action` values and `reason` values. It does not rename the ones on this page. The text in `error`, `next`, `remove`, `steps` and `warning` can change.
 
 ### A machine with no browser: `--token`
 
@@ -241,11 +257,12 @@ npx -y @taskade/cli doctor --json
 ```json
 {
   "ok": false,
-  "version": "0.3.4",
+  "version": "0.3.5",
   "server": "https://www.taskade.com/mcp",
   "checks": [
     {
       "group": "clients",
+      "id": "wrong_address",
       "status": "fail",
       "message": "Grok Build (formerly Cursor): taskade server in ~/.cursor/mcp.json (user, sign-in) points at https://taskade.com/mcp and not at https://www.taskade.com/mcp.",
       "next": "npx @taskade/cli plug cursor",
@@ -254,6 +271,7 @@ npx -y @taskade/cli doctor --json
     },
     {
       "group": "clients",
+      "id": "entry_found",
       "status": "ok",
       "message": "Claude Code: taskade server in ~/.claude.json (user, sign-in) points at https://www.taskade.com/mcp.",
       "client": "claude-code",
@@ -266,14 +284,34 @@ npx -y @taskade/cli doctor --json
 - `ok` is true when no check has the status `fail`. It does not tell you that a client is connected, because the CLI cannot see if you signed in.
 - `version` is the version of the CLI.
 - `server` is the server URL in use. It is `null` when `TASKADE_MCP_URL` is not valid.
-- Each check has a `group` (`machine`, `server`, `token` or `clients`), a `status` and a `message`. It has a `next` when the CLI knows the next step.
+- Each check has a `group` (`machine`, `server`, `token` or `clients`), an `id`, a `status` and a `message`. It has a `next` when the CLI knows the next step.
 - `status` is `ok`, `fail` or `skip`. With `skip`, the CLI did not do the check, or it found no client or no entry. A `next` is then an offer and not an error.
 - A check of the group `clients` has `client`, the id of the client.
 - `preview` is the `plug` command that shows the change for that client as one JSON object. It asks no question and changes nothing. `next` holds the command for a person.
 - A check has no `preview` when `plug` alone cannot repair the state. Examples are an entry in the local scope of Claude Code, and a user file that is not valid JSON.
 - `signIn` is `"unknown"` on a check with the status `ok` for an entry that signs in with the browser. The entry is right, but only the client knows if you signed in.
 - With `--verbose` and a token that works, `tools` holds the names of the tools.
+- Read `id` and `status` in a script, because the text in `message` and `next` can change. A later version can add an `id`. It does not rename the ones in this table.
 - A wrong argument gives no checks. It gives the object of `plug --json` with the `action` `failed`, and the exit code 1.
+
+| `id` | `group` | `status` | Meaning |
+| --- | --- | --- | --- |
+| `node_version` | `machine` | `ok`, `fail` | The version of Node.js. |
+| `server_url` | `server` | `fail` | `TASKADE_MCP_URL` is not a URL that the CLI accepts. |
+| `server_unreachable` | `server`, `token` | `fail` | The CLI got no answer from the server. The network can be the cause. |
+| `server_answer` | `server` | `ok`, `fail` | The answer of the server to a request with no sign-in. |
+| `sign_in_metadata` | `server` | `ok`, `fail` | The sign-in metadata of the server. |
+| `authorization_server` | `server` | `ok`, `fail` | The metadata of the authorization server. |
+| `token_unusable` | `token` | `skip`, `fail` | `skip`: `TASKADE_TOKEN` is not set. `fail`: it holds a space or a line break. |
+| `token_refused` | `token` | `fail` | The server does not accept the token. The user needs a new one. |
+| `access_refused` | `token` | `fail` | The server accepts the token but gives no access or no tools. The email address or the plan can be the cause. |
+| `token_check` | `token` | `ok`, `fail` | `ok`: the token works. `fail`: the server gave another error for a request with the token. |
+| `client_not_found` | `clients` | `skip` | The client is not on this machine. |
+| `entry_unknown` | `clients` | `skip` | The CLI cannot read the servers of this client. Ask the user to look in the client. |
+| `config_unreadable` | `clients` | `fail` | The CLI cannot read a config file of the client, or the file is not valid JSON. |
+| `wrong_address` | `clients` | `fail` | The `taskade` entry points at another address. |
+| `entry_found` | `clients` | `ok` | The `taskade` entry points at the server, or the CLI does not judge it, for example a local server. The CLI cannot see if the user signed in. |
+| `entry_missing` | `clients` | `skip` | The client is on this machine, and the CLI found no `taskade` entry. |
 
 ## Environment
 
@@ -312,7 +350,9 @@ The command prints one JSON object and changes nothing. The object comes from th
 | `examples` | The examples of the text help, each with its `command` and its `summary`. |
 | `clients` | Each client with its `id`, `name`, `aliases` and `docs`. `project` and `token` tell you if `plug` takes `--project` and `--token` for it. `remove` and `removeProject` tell you how to remove the server. |
 | `actions` | Each `action` of `plug --json` with its `exitCode`, its `meaning`, and what to do `then`. |
+| `reasons` | Each `reason` of a `failed` result of `plug --json`, with its `meaning`, and what to do `then`. |
 | `statuses` | Each `status` of a check of `doctor --json`, with its `mark` in the text output and its `meaning`. |
+| `checkIds` | Each `id` of a check of `doctor --json`, with its `groups`, its `statuses` and its `meaning`. |
 | `exitCodes` | The exit codes 0 and 1 and their `meaning`. |
 | `environment` | The environment variables that you can set for the CLI. |
 | `agentVariables` | The variables that show that an AI agent runs the CLI, each with its `name` and its `agent`. |

@@ -15,7 +15,9 @@ The official npm package is `@taskade/cli`, and its source is https://github.com
 
 The clients are `claude-code`, `codex`, `cursor`, `vscode` and `claude-desktop`. The client `cursor` is Grok Build (formerly Cursor), and `grok-build` is its alias.
 
-In a result of `plug --json`, read `action`: `listed`, `preview`, `applied`, `already_connected`, `command_missing`, `manual` or `failed`. Only `applied` and `already_connected` mean that the client has the server. Then give the user the `next` step, because the CLI cannot see if the user signed in. The CLI has no command that removes a server.
+In a result of `plug --json`, read `action`: `listed`, `preview`, `applied`, `already_connected`, `command_missing`, `manual` or `failed`. With `failed`, `reason` names the cause: `usage`, `token_in_command`, `unknown_client`, `not_supported`, `server_url`, `token_unusable`, `config_unreadable`, `write_failed`, `client_command_failed`, `sign_in_failed` or `unexpected`. Only `applied` and `already_connected` mean that the client has the server. Then give the user the `next` step, because the CLI cannot see if the user signed in. The CLI has no command that removes a server.
+
+In a result of `doctor --json`, read `id` and `status` of each check. The `id` is `node_version`, `server_url`, `server_unreachable`, `server_answer`, `sign_in_metadata`, `authorization_server`, `token_unusable`, `token_refused`, `access_refused`, `token_check`, `client_not_found`, `entry_unknown`, `config_unreadable`, `wrong_address`, `entry_found` or `entry_missing`. The names of each `action`, `reason` and `id` do not change, but a text can change.
 
 With `--json`, the CLI asks no question, and each command gives one JSON object, also for a wrong argument. For a machine with no browser, the user sets `TASKADE_TOKEN`, and the command gets `--token`. Never put a token on the command line.
 

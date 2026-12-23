@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync
 import { isAbsolute, join } from "node:path";
 import { test } from "node:test";
 import { VERSION } from "../src/cli.mjs";
+import { REASONS } from "../src/plug.mjs";
 import { AGENT_VARIABLES } from "../src/system.mjs";
 import { HAS_PTY, calls, claudePlugin, codexPlugin, downUrl, fakeCommand, gitFolders, runCli, runInPty, runInTerminal, sandbox } from "./helpers.mjs";
 
@@ -940,6 +941,9 @@ function resultOf(r) {
   assert.equal(result.ok, result.action !== "failed");
   assert.equal(r.code, result.ok ? 0 : 1);
   assert.equal(typeof result.error, result.ok ? "undefined" : "string");
+  // Each failure has a reason of the public list, and a next step.
+  assert.equal(REASONS.some((x) => x.reason === result.reason), !result.ok, result.reason);
+  if (!result.ok) assert.equal(typeof result.next, "string", result.reason);
   noTokenIn(r);
   return result;
 }
@@ -1251,7 +1255,7 @@ test("--json: an unexpected error gives an object too", async (t) => {
   // Node.js refuses a zero byte in the arguments and in the environment of a command, so the spawn throws.
   const extraEnv = { TASKADE_MCP_URL: "https://example.com/\0" };
   const result = resultOf(await runInTerminal(box, ["plug", "vscode", "--yes", "--json"], { extraEnv }));
-  assert.equal(result.action, "failed");
+  assert.equal(result.reason, "unexpected");
   assert.equal(result.changed, false);
 });
 
@@ -1605,6 +1609,42 @@ test("--json: already_connected has a next step with --token too", async (t) => 
     assert.ok(text.stdout.trimEnd().endsWith("Already connected. Nothing changed.") || args[0] === "codex", text.stdout);
   }
   for (const name of ["claude", "codex", "code"]) assert.deepEqual(calls(box, name), []);
+});
+
+test("--json: each cause of a failure gives its reason, and the text output does not change", async (t) => {
+  const box = sandbox(t);
+  for (const name of ["claude", "codex", "code"]) fakeCommand(box, name);
+  const reason = async (args, env = {}) => {
+    const r = await runCli(box, ["plug", ...args, "--json"], env);
+    const result = resultOf(r);
+    // The terminal shows `error`. The new next steps are only in the object.
+    const text = await runCli(box, ["plug", ...args], env);
+    // A failed write names a temp file, and its name differs in each run.
+    const stable = (value) => value.replace(/\.tmp-[\d-]+/g, ".tmp");
+    assert.ok(stable(text.stderr).includes(stable(result.error)), text.stderr);
+    assert.doesNotMatch(text.stdout + text.stderr, /Run the command without|run the same command again|Ask the user/);
+    return result.reason;
+  };
+  assert.equal(await reason(["cursor", "--force"]), "usage");
+  assert.equal(await reason(["cursor", `--token=${TOKEN}`]), "token_in_command");
+  assert.equal(await reason(["notepad"]), "unknown_client");
+  for (const args of [["codex", "--project"], ["claude-desktop", "--project"], ["claude-desktop", "--token"]]) assert.equal(await reason(args), "not_supported");
+  assert.equal(await reason(["cursor"], { TASKADE_MCP_URL: "http://example.com/mcp" }), "server_url");
+  assert.equal(await reason(["cursor", "--token"]), "token_unusable");
+  assert.equal(await reason(["cursor", "--token"], { TASKADE_TOKEN: "tskdp_one two" }), "token_unusable");
+  assert.equal(await reason(["claude-code", "--yes"], { FAKE_CLAUDE_EXIT: "1" }), "client_command_failed");
+  assert.equal(await reason(["codex", "--yes"], { FAKE_CODEX_EXIT: "1", FAKE_CODEX_EXIT_ON: "add" }), "client_command_failed");
+  assert.equal(await reason(["vscode", "--yes"], { FAKE_CODE_EXIT: "1" }), "client_command_failed");
+  assert.equal(await reason(["codex", "--yes"], { FAKE_CODEX_EXIT: "1", FAKE_CODEX_EXIT_ON: "login" }), "sign_in_failed");
+  if (POSIX) {
+    // The CLI cannot write into a folder that is read-only.
+    mkdirSync(join(box.home, ".cursor"));
+    chmodSync(join(box.home, ".cursor"), 0o555);
+    assert.equal(await reason(["cursor", "--yes"]), "write_failed");
+    chmodSync(join(box.home, ".cursor"), 0o755);
+  }
+  writeJson(join(box.cwd, ".cursor", "mcp.json"), null, "{ // a comment\n}");
+  assert.equal(await reason(["cursor", "--project"]), "config_unreadable");
 });
 
 test("--json: a failure that an agent can repair has a next step, and the text output has none", async (t) => {

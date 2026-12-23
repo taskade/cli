@@ -29,7 +29,7 @@ The clients are `claude-code` (alias `claude`), `codex`, `cursor` (alias `grok-b
 - Never put a token on the command line. The CLI refuses it.
 - Never print, log or commit a config file that holds a token. Without `--json`, do not copy the output of `plug` to a log or an issue. It can show an old `taskade` entry, the lines near the change and the output of a client command, and these can hold secrets. With `--json`, the object shows none of them, and stderr holds the output of a client command. Only the `error` about invalid JSON can quote a few characters of the file.
 - `plug` and `doctor` see a Taskade plugin that the user installed in Claude Code or Codex. They do not see a plugin of another client, a plugin from a claude.ai account, or a plugin that an organization turns on. When a client has such a plugin, do not run `plug` for that client.
-- Read the result of `doctor --json`: `{ ok, version, server, checks }`. Each check has a `group`, a `status` (`ok`, `fail` or `skip`) and a `message`. It has a `next` when the CLI knows the next step.
+- Read the result of `doctor --json`: `{ ok, version, server, checks }`. Each check has a `group`, an `id`, a `status` (`ok`, `fail` or `skip`) and a `message`. Act on `id` and `status`, not on `message`. It has a `next` when the CLI knows the next step.
 - Exit code 0 means that the CLI ended with no error. It does not mean that the client is connected. For `plug --json`, read `action`.
 - Exit code 1 means an error. Examples are a wrong argument, a failed client command, and a failed `doctor` check.
 - The hosted server works on every Taskade plan, Free included. On a Free workspace, the account of the user needs a verified email address.
@@ -48,13 +48,29 @@ The object is the only text on stdout. The output of a client command goes to st
 | `already_connected` | The client had an equal entry, or a plugin gives the server. | When the tools do not show, tell the user the `next` step. | 0 |
 | `command_missing` | The command of the client is not on PATH. | Tell the user the `next` step. After that step, ask the user, then run `apply`. | 0 |
 | `manual` | Only the user can add the server. | Give the `link`. If it does not open the form, give the `steps`. Then offer `firstPrompt`. | 0 |
-| `failed` | `error` tells you why. | When `changed` is true, a part of the change is in place. Do the `next` step when there is one. | 1 |
+| `failed` | `reason` names the cause, and `error` tells you why. | When `changed` is true, a part of the change is in place. Do the `next` step when there is one. | 1 |
 
-- Use `action`, `changed` and the keys in code. The text in `error`, `next`, `steps` and `warning` can change in a later version.
+With `failed`, `reason` names the cause. The exit code is 1.
+
+| `reason` | Cause | What to do |
+| --- | --- | --- |
+| `usage` | The command line is wrong: a command, an option, the number of arguments, or `--print` with `--yes`. | Read `help --json`, then correct the command. |
+| `token_in_command` | The command line holds a token. | Ask the user to set `TASKADE_TOKEN`. Then add `--token`, with no token in the command. |
+| `unknown_client` | The CLI does not know the client. | Pick an `id` from `clients` of `plug --json`. |
+| `not_supported` | The client does not take `--project` or `--token`. | Run the command without that option. |
+| `server_url` | `TASKADE_MCP_URL` is not a URL that the CLI accepts. | Ask the user to unset it, or to set it to an `https://` URL. |
+| `token_unusable` | `TASKADE_TOKEN` is not set, or it holds a space or a line break. | Ask the user to set it to the token only. Then run the same command again. |
+| `config_unreadable` | The CLI cannot read the config file, or the file is not valid JSON. | Fix the `file` with the user, or add the `block` to it by hand. |
+| `write_failed` | The CLI cannot write the config file. | Make sure that the user can write `file` and its folder. Then run the same command again. |
+| `client_command_failed` | The command of the client did not start, or it ended with an error. | Read `error` and the output of the command on stderr. Correct the cause, then do the `next` step. |
+| `sign_in_failed` | The client has the server, but the sign-in did not finish. | Tell the user to run the command in `next`. |
+| `unexpected` | The CLI has an error that it does not expect. | Run the same command again. If it fails again, open an issue with `error` and `version`. |
+
+- Use `action`, `reason`, `changed` and the keys in code. The text in `error`, `next`, `steps` and `warning` can change in a later version.
 - `file` and `backup` are absolute paths. The mask can cut a path in the other texts, so take a path only from these two keys.
 - `plugin` is the id of the plugin that gives the server. The object then has no `file`, because the config file holds no entry.
 - With `--token`, `commands` and `block` show only the start of the token. Run `apply`, and do not copy them.
-- With `failed`, `next` is there for a wrong argument, an unknown client and a missing or wrong `TASKADE_TOKEN`. When `--token` fails because `TASKADE_TOKEN` is not set, ask the user to set it.
+- Each `failed` result has `next`. When `--token` fails because `TASKADE_TOKEN` is not set, ask the user to set it.
 - Before `plug <client> --token --yes`, run `doctor --json` with `TASKADE_TOKEN` set. The check of the group `token` tells you if the server accepts the token. `plug` does not test the token.
 - The CLI cannot see if the user signed in. After `applied` and `already_connected`, the sign-in in `next` is still a step of the user.
 
@@ -78,6 +94,25 @@ The object is `{ ok, version, server, checks }`. `doctor` changes nothing, so ru
 - With `--verbose` and a token that the server accepts, `tools` holds the names of the tools.
 - With an option or an argument that `doctor` does not know, the object has no `checks`. It is the object of `plug --json` with the `action` `failed`, and the exit code is 1. Each other command gives the same object for a wrong argument with `--json`.
 
+| `id` | `group` | `status` | Meaning |
+| --- | --- | --- | --- |
+| `node_version` | `machine` | `ok`, `fail` | The version of Node.js. |
+| `server_url` | `server` | `fail` | `TASKADE_MCP_URL` is not a URL that the CLI accepts. |
+| `server_unreachable` | `server`, `token` | `fail` | The CLI got no answer from the server. The network can be the cause. |
+| `server_answer` | `server` | `ok`, `fail` | The answer of the server to a request with no sign-in. |
+| `sign_in_metadata` | `server` | `ok`, `fail` | The sign-in metadata of the server. |
+| `authorization_server` | `server` | `ok`, `fail` | The metadata of the authorization server. |
+| `token_unusable` | `token` | `skip`, `fail` | `skip`: `TASKADE_TOKEN` is not set. `fail`: it holds a space or a line break. |
+| `token_refused` | `token` | `fail` | The server does not accept the token. The user needs a new one. |
+| `access_refused` | `token` | `fail` | The server accepts the token but gives no access or no tools. The email address or the plan can be the cause. |
+| `token_check` | `token` | `ok`, `fail` | `ok`: the token works. `fail`: the server gave another error for a request with the token. |
+| `client_not_found` | `clients` | `skip` | The client is not on this machine. |
+| `entry_unknown` | `clients` | `skip` | The CLI cannot read the servers of this client. Ask the user to look in the client. |
+| `config_unreadable` | `clients` | `fail` | The CLI cannot read a config file of the client, or the file is not valid JSON. |
+| `wrong_address` | `clients` | `fail` | The `taskade` entry points at another address. |
+| `entry_found` | `clients` | `ok` | The `taskade` entry points at the server, or the CLI does not judge it, for example a local server. The CLI cannot see if the user signed in. |
+| `entry_missing` | `clients` | `skip` | The client is on this machine, and the CLI found no `taskade` entry. |
+
 ## Remove the server
 
 The CLI removes nothing. Tell the user the step, or do it after the user agrees. `help --json` holds the same steps in `remove` and `removeProject` of each client, and the result of `applied` holds the step for its scope in `remove`.
@@ -98,7 +133,7 @@ The CLI removes nothing. Tell the user the step, or do it after the user agrees.
 ## Work on this repository
 
 - `bin/cli.mjs` starts the CLI. `src/cli.mjs` parses the arguments. `src/plug.mjs` and `src/doctor.mjs` hold the two main commands.
-- Five lists hold the facts of the CLI: `COMMANDS` in `src/cli.mjs`, `CLIENTS` in `src/clients.mjs`, `ACTIONS` in `src/plug.mjs`, `STATUSES` in `src/doctor.mjs` and `AGENT_VARIABLES` in `src/system.mjs`. The parser, the text help and `help --json` read them. Add a command, an option, an `action`, a `status` or a variable of an agent only there.
+- Seven lists hold the facts of the CLI: `COMMANDS` in `src/cli.mjs`, `CLIENTS` in `src/clients.mjs`, `ACTIONS` and `REASONS` in `src/plug.mjs`, `STATUSES` and `CHECK_IDS` in `src/doctor.mjs`, and `AGENT_VARIABLES` in `src/system.mjs`. The parser, the text help and `help --json` read them. Add a command, an option, an `action`, a `reason`, a `status`, an `id` of a check or a variable of an agent only there.
 - Add a variable to `AGENT_VARIABLES` only with a public source that proves it, in a comment with its URL. The variable stops the question in a terminal and changes nothing else. Never switch the output to JSON for an agent, and never send the name of the agent to a server.
 - `help --json` prints one object and changes nothing. Never rename a key of it. A new key needs a row in `README.md`.
 - Add no dependency. Use only built-in modules that exist in Node.js 18.
@@ -108,9 +143,9 @@ The CLI removes nothing. Tell the user the step, or do it after the user agrees.
 - In `src/plug.mjs`, two checks come before each change to a client config. Return `ctx.preview()` when `ctx.mode` is `"print"`. Then call `confirm`, which needs `--yes` or a "y" in the terminal. Without `--yes`, the mode is `"print"` when there is no terminal, when `agentVariable` finds an agent, and always with `--json`.
 - In `src/plug.mjs`, write each line with `out`, `errorLine` or `fail`. They send the text through `redact`, which masks tokens. With `--json`, they write nothing, and `printResult` writes the object. It sends each string through `redact`, except the paths in `file` and `backup`. In these two, it masks only a complete token, because a program opens the path.
 - With `--json`, each command prints one object on stdout, also for a wrong argument. `refuse` in `src/cli.mjs` prints that object.
-- In `src/plug.mjs`, `end`, `ctx.applied`, `ctx.preview` and `fail` set the `action` of the result. Each path must end in one of them, except a declined question, because `--json` never asks. When a step changes something and a later step can fail, set `changed` with `note` directly after that step. Never rename an `action` or a key. A new `action` needs a row in `README.md` and in this file, and its name in `llms.txt` and `context7.json`.
+- In `src/plug.mjs`, `end`, `ctx.applied`, `ctx.preview` and `fail` set the `action` of the result. Each path must end in one of them, except a declined question, because `--json` never asks. When a step changes something and a later step can fail, set `changed` with `note` directly after that step. Never rename an `action`, a `reason` or a key. `fail` takes the `reason` first. Give a new cause an old `reason` when the next step is the same. A new `action` or `reason` needs a row in `README.md` and in this file, and its name in `llms.txt` and `context7.json`.
 - In `src/plug.mjs`, run a client command with `ctx.run`. With `--token`, it sends the output of the command through `redact`. With `--json`, it sends the output to stderr.
-- In `src/doctor.mjs`, a check calls `add` and prints nothing. `doctor` changes nothing on the machine and starts no client command. Send each request with `request`, which adds the `User-Agent` header and the time limit.
+- In `src/doctor.mjs`, a check calls `add` with its group, its `id` and its status, and prints nothing. Never rename an `id`. A new `id` needs a row in `README.md` and in this file, and its name in `llms.txt` and `context7.json`. `doctor` changes nothing on the machine and starts no client command. Send each request with `request`, which adds the `User-Agent` header and the time limit.
 - In `src/doctor.mjs`, a check of a client gets `client` from `checkClient`. Give it a `preview` only when a `plug` command can repair the state. The text output shows neither key.
 - `pluginServers` in `src/clients.mjs` reads the plugins of a client from its files. Do not use `claude plugin list` for this, because it can write to the config of Claude Code.
 - Set `redirect: "manual"` on each request that carries the token, so that the token goes only to the server URL.
