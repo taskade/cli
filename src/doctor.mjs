@@ -69,7 +69,7 @@ export async function doctor(io, opts) {
     }
   }
   out();
-  out(ok ? "Every check passed." : "A check failed. See the Next line under it.");
+  out(ok ? "Every check passed." : "A check failed. Read each fail line. A Next line gives the step when the CLI knows one.");
   return ok ? 0 : 1;
 }
 
@@ -91,8 +91,17 @@ async function readError(res) {
   return text.trim().slice(0, 200) || res.statusText || "no message";
 }
 
-async function getJson(target) {
-  const res = await fetch(target, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+/** Send one request. Every request of `doctor` goes through here, so each one names the CLI and has a time limit. */
+function request(target, version, { headers, ...init }) {
+  return fetch(target, {
+    ...init,
+    headers: { "User-Agent": `taskade-cli/${version || "0.0.0"}`, ...headers },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+}
+
+async function getJson(target, version) {
+  const res = await request(target, version, { headers: { Accept: "application/json" } });
   if (!res.ok) throw new Error(`${target} answered ${res.status}`);
   try {
     return await res.json();
@@ -118,12 +127,11 @@ async function checkServer(url, add, io) {
   const next = "Check your network, proxy, or firewall, then run doctor again.";
   let res;
   try {
-    res = await fetch(url, {
+    res = await request(url, io.version, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
       body: JSON.stringify(initializeBody(io.version)),
       redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (err) {
     add("server", "fail", `Cannot reach ${url}: ${describeError(err)}.`, next);
@@ -145,7 +153,7 @@ async function checkServer(url, add, io) {
 
   let resource;
   try {
-    resource = await getJson(match[1]);
+    resource = await getJson(match[1], io.version);
   } catch (err) {
     add("server", "fail", `Cannot read the sign-in metadata: ${describeError(err)}.`, next);
     return;
@@ -183,7 +191,7 @@ async function checkServer(url, add, io) {
   let metaUrl;
   for (const candidate of candidates) {
     try {
-      meta = await getJson(candidate);
+      meta = await getJson(candidate, io.version);
       metaUrl = candidate;
       break;
     } catch {
@@ -257,13 +265,7 @@ async function checkToken(url, token, add, version) {
     };
     if (sessionId) headers["Mcp-Session-Id"] = sessionId;
     if (protocol) headers["MCP-Protocol-Version"] = protocol;
-    return fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
+    return request(url, version, { method: "POST", headers, body: JSON.stringify(body), redirect: "manual" });
   };
 
   // Send one request and return its JSON-RPC answer, or null after a failed check.
@@ -327,11 +329,10 @@ async function checkToken(url, token, add, version) {
   const list = await call({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, "tools/list");
   if (sessionId) {
     // End the session. The answer does not matter.
-    await fetch(url, {
+    await request(url, version, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${token}`, "Mcp-Session-Id": sessionId, "MCP-Protocol-Version": protocol },
       redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
     })
       .then((r) => r.body?.cancel())
       .catch(() => {});
