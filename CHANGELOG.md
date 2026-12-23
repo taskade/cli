@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.4
+
+### Fixed
+
+- `plug` masks the token of an old `taskade` entry of the local package. That entry keeps the token in `env.TASKADE_API_KEY`, with no `Bearer` word, and `plug` printed it in full.
+- An error about a wrong option or word on the command line masks a token in it. The CLI repeated the option or the word in full.
+- `doctor` refuses a `TASKADE_TOKEN` that holds a space or a line break, and sends no request with it. With a line break inside, `doctor` printed the full token in an error.
+- `doctor` masks a token in the URL of a config entry, also with `--json`.
+
+### Known issue
+
+- With `--token`, a client command that prints the header that it stores still shows the full token. Claude Code masks it since 2.1.161.
+
 ## 0.2.3
 
 Versions 0.2.1 and 0.2.2 were never published to npm. This version carries their changes too.

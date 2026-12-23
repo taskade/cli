@@ -18,9 +18,14 @@ import {
 import { deepEqual, lineDiff, mergedText, readConfig, writeConfig } from "./config-file.mjs";
 import { copyToClipboard, getEnv, homeDir, mask, runCommand, tildify, which } from "./system.mjs";
 
-/** Replace every Bearer value in a text with its first 6 characters. */
+/**
+ * Replace every Bearer value and every Taskade token in a text with its first 6 characters.
+ * An entry of the local package keeps the token in "env", with no Bearer word.
+ */
 export function redact(text) {
-  return String(text).replace(/(Bearer\s+)([^\s"'\\]+)/g, (_, prefix, secret) => prefix + mask(secret));
+  return String(text)
+    .replace(/(Bearer\s+)([^\s"'\\]+)/g, (_, prefix, secret) => prefix + mask(secret))
+    .replace(/tskdp_[^\s"'\\…]+/gi, (secret) => mask(secret));
 }
 
 function show(value) {

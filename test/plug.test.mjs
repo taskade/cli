@@ -90,6 +90,23 @@ test("plug claude-desktop --print gives the 3 steps and copies nothing", async (
   assert.doesNotMatch(r.stdout, /Copied/);
 });
 
+test("plug cursor never shows the token of an old entry of the local package", async (t) => {
+  const box = sandbox(t);
+  const old = { command: "npx", args: ["-y", "@taskade/mcp-server"], env: { TASKADE_API_KEY: TOKEN } };
+  writeJson(cursorFile(box), { mcpServers: { taskade: old } });
+  const original = readFileSync(cursorFile(box), "utf8");
+  const printed = await runCli(box, ["plug", "cursor", "--print"]);
+  assert.equal(printed.code, 0);
+  assert.match(printed.stdout, /"TASKADE_API_KEY": "tskdp_…"/);
+  noTokenIn(printed);
+  const applied = await runCli(box, ["plug", "cursor", "--yes"]);
+  assert.equal(applied.code, 0);
+  noTokenIn(applied);
+  assert.deepEqual(JSON.parse(readFileSync(cursorFile(box), "utf8")).mcpServers.taskade, { url: SERVER });
+  const [backup] = backups(cursorFile(box));
+  assert.equal(readFileSync(join(box.home, ".cursor", backup), "utf8"), original, "the backup keeps the real token");
+});
+
 test("on a pipe with no flag, plug only prints", async (t) => {
   const box = sandbox(t);
   fakeCommand(box, "claude");

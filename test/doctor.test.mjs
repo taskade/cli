@@ -40,6 +40,22 @@ test("doctor with a bad token reports the refusal and exits 1", async (t) => {
   assert.ok(!r.stdout.includes(BAD) && !r.stderr.includes(BAD));
 });
 
+test("doctor refuses a token with a line break, sends no request with it and never shows it", async (t) => {
+  const box = sandbox(t);
+  const server = await fakeMcpServer(t);
+  const env = { TASKADE_MCP_URL: server.url, TASKADE_TOKEN: `${BAD}\nsecond line` };
+  const text = await runCli(box, ["doctor"], env);
+  assert.match(text.stdout, /^fail\s+TASKADE_TOKEN holds a space or a line break\.\n\s+Next: Set TASKADE_TOKEN to the token only\.$/m);
+  const json = await runCli(box, ["doctor", "--json"], env);
+  const checks = JSON.parse(json.stdout).checks.filter((c) => c.group === "token");
+  assert.deepEqual(checks.map((c) => c.status), ["fail"]);
+  for (const r of [text, json]) {
+    assert.equal(r.code, 1);
+    assert.ok(!(r.stdout + r.stderr).includes(BAD), "no output holds the full token");
+  }
+  assert.ok(server.requests.every((q) => !q.headers.authorization), "no request carries the token");
+});
+
 for (const mode of ["json", "sse"]) {
   test(`doctor with a working token, ${mode} answers: initialize and tools/list`, async (t) => {
     const box = sandbox(t);
@@ -164,6 +180,22 @@ test("doctor lists the clients and their taskade entries, read only", async (t) 
   assert.match(r.stdout, /^ok\s+Cursor: taskade server in ~[\\/]\.cursor[\\/]mcp\.json \(user, sign-in\)/m);
   assert.match(r.stdout, /^--\s+Codex: not found on this machine\./m);
   assert.equal(r.code, 0, "an invalid file of a client that is not installed is not checked");
+});
+
+test("doctor masks a token in the URL of a config entry", async (t) => {
+  const box = sandbox(t);
+  const server = await fakeMcpServer(t);
+  const entry = { url: `${server.url}?token=${BAD}` };
+  mkdirSync(join(box.home, ".cursor"));
+  writeFileSync(join(box.home, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { taskade: entry } }));
+  const text = await runCli(box, ["doctor"], { TASKADE_MCP_URL: server.url });
+  assert.match(text.stdout, /^ok\s+Cursor: taskade server in .* points at http:\/\/127\.0\.0\.1:\d+\/mcp\?token=tskdp_…$/m);
+  const json = await runCli(box, ["doctor", "--json"], { TASKADE_MCP_URL: server.url });
+  assert.ok(JSON.parse(json.stdout).checks.some((c) => c.message.endsWith("/mcp?token=tskdp_…")));
+  for (const r of [text, json]) {
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    assert.ok(!(r.stdout + r.stderr).includes(BAD), "no output holds the full token");
+  }
 });
 
 test("doctor fails on an invalid config file of an installed client", async (t) => {

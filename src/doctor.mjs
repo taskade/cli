@@ -8,6 +8,7 @@
 // https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http
 
 import { CLIENTS, RUN, TOKEN_PAGE, clientEntries, serverUrl } from "./clients.mjs";
+import { redact } from "./plug.mjs";
 import { getEnv, tildify } from "./system.mjs";
 
 const PROTOCOL_VERSION = "2025-06-18";
@@ -34,6 +35,8 @@ export async function doctor(io, opts) {
     const token = (getEnv(io.env, "TASKADE_TOKEN") || "").trim();
     if (!token) {
       add("token", "skip", "TASKADE_TOKEN is not set, so the token check is skipped. Clients that sign in need no token.");
+    } else if (/\s/.test(token)) {
+      add("token", "fail", "TASKADE_TOKEN holds a space or a line break.", "Set TASKADE_TOKEN to the token only.");
     } else {
       tools = await checkToken(url, token, add, io.version);
     }
@@ -45,11 +48,11 @@ export async function doctor(io, opts) {
   if (opts.json) {
     const result = { ok, server: url || null, checks };
     if (opts.verbose && tools) result.tools = tools;
-    io.stdout.write(JSON.stringify(result, null, 2) + "\n");
+    io.stdout.write(redact(JSON.stringify(result, null, 2)) + "\n");
     return ok ? 0 : 1;
   }
 
-  const out = (text = "") => io.stdout.write(text + "\n");
+  const out = (text = "") => io.stdout.write(redact(text) + "\n");
   const mark = { ok: "ok  ", fail: "fail", skip: "--  " };
   out(`Taskade doctor${url ? ` (server: ${url})` : ""}`);
   let group = null;
