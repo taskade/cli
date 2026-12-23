@@ -10,7 +10,8 @@ main(process.argv.slice(2), {
   env: process.env,
   cwd: process.cwd(),
   platform: process.platform,
-  interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  // The question goes to stderr. When stderr is not a terminal, nobody sees the question.
+  interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY),
   stdout: process.stdout,
   stderr: process.stderr,
   ask: askOnTerminal,

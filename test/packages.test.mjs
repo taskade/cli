@@ -27,6 +27,34 @@ function install(pkg, cwd) {
   return folder;
 }
 
+test("the CLI has no dependency, runs no script on install, and packs only the named files", (t) => {
+  for (const key of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "bundleDependencies", "bundledDependencies"]) {
+    assert.equal(cli[key], undefined, key);
+  }
+  // npm runs `prepare` for an install from GitHub, and `prepack` before it packs.
+  for (const script of ["preinstall", "install", "postinstall", "prepare", "prepack", "postpack", "prepublish", "prepublishOnly"]) {
+    assert.equal(cli.scripts[script], undefined, script);
+  }
+  const { root } = sandbox(t);
+  // npm writes its cache and its log to the temporary folder. On Windows, npm is a .cmd file, which needs a shell.
+  const env = { ...process.env, npm_config_cache: join(root, "npm-cache"), npm_config_update_notifier: "false" };
+  const r = spawnSync("npm pack --dry-run --json --ignore-scripts", { cwd: ROOT, env, encoding: "utf8", shell: true });
+  assert.equal(r.status, 0, r.stderr);
+  const [{ files }] = Object.values(JSON.parse(r.stdout));
+  assert.deepEqual(files.map((f) => f.path).sort(), [
+    "LICENSE",
+    "README.md",
+    "bin/cli.mjs",
+    "package.json",
+    "src/cli.mjs",
+    "src/clients.mjs",
+    "src/config-file.mjs",
+    "src/doctor.mjs",
+    "src/plug.mjs",
+    "src/system.mjs",
+  ]);
+});
+
 test("the command taskade of the CLI is bin/cli.mjs", () => {
   assert.equal(cli.bin?.taskade?.replace(/^\.\//, ""), "bin/cli.mjs");
 });

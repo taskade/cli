@@ -47,7 +47,7 @@ import { getEnv, tildify } from "./system.mjs";
 
 /**
  * The object that `doctor --json` prints. `tools` is set only with --verbose and a token that works.
- * @typedef {{ ok: boolean, server: string | null, checks: Check[], tools?: string[] }} DoctorResult
+ * @typedef {{ ok: boolean, version?: string, server: string | null, checks: Check[], tools?: string[] }} DoctorResult
  */
 
 /**
@@ -121,7 +121,7 @@ export async function doctor(io, opts) {
   const ok = checks.every((c) => c.status !== "fail");
   if (opts.json) {
     /** @type {DoctorResult} */
-    const result = { ok, server: url || null, checks };
+    const result = { ok, version: io.version, server: url || null, checks };
     if (opts.verbose && tools) result.tools = tools;
     io.stdout.write(redact(JSON.stringify(result, null, 2)) + "\n");
     return ok ? 0 : 1;

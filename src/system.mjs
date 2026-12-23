@@ -38,6 +38,40 @@ export function getEnv(env, name) {
 }
 
 /**
+ * The environment variables that an agent sets for each command that it runs, with the public source of each one.
+ * In a terminal, `plug` asks no question when one of them is set, because an agent cannot always answer.
+ * `help --json` prints this list. Add a variable only with a source. The one that names its agent comes before AI_AGENT.
+ */
+export const AGENT_VARIABLES = [
+  // https://code.claude.com/docs/en/env-vars says that an extension of an editor also sets it in the terminal of that editor.
+  // A person there gets the change and the command with --yes, and no question.
+  { name: "CLAUDECODE", agent: "Claude Code" },
+  // https://github.com/openai/codex/blob/49f90c0444d93352a54c69bc9c0537495ca58a3c/codex-rs/protocol/src/shell_environment.rs#L172-L175
+  { name: "CODEX_THREAD_ID", agent: "Codex" },
+  // https://cursor.com/docs/agent/tools/terminal
+  { name: "CURSOR_AGENT", agent: "Grok Build (formerly Cursor)" },
+  // https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/shell.md#environment-variables
+  { name: "GEMINI_CLI", agent: "Gemini CLI" },
+  // https://github.com/anomalyco/opencode/blob/3bb12c0ce058258acd995d1a7f4e2d404084d248/packages/core/src/tool/plugin/shell.ts#L659
+  { name: "OPENCODE", agent: "OpenCode" },
+  // Release 0.0.421: https://github.com/github/copilot-cli/blob/c41b148a2a85a8502c9e7bf73cb4d04d707f6576/changelog.md#L4518
+  { name: "COPILOT_CLI", agent: "GitHub Copilot CLI" },
+  // A name for all agents: https://github.com/agentsmd/agents.md/issues/136
+  // Claude Code sets it since 2.1.120: https://code.claude.com/docs/en/changelog
+  // OpenCode sets it too, in the line after OPENCODE.
+  { name: "AI_AGENT", agent: "Each agent that sets this common variable" },
+];
+
+/**
+ * The name of the first agent variable that is set, or null. An empty value, 0, false, no and off mean "not set".
+ * @param {Io} io
+ */
+export function agentVariable(io) {
+  const found = AGENT_VARIABLES.find(({ name }) => !/^(0|false|no|off)?$/i.test((getEnv(io.env, name) || "").trim()));
+  return found ? found.name : null;
+}
+
+/**
  * The home folder of the user. HOME on macOS and Linux, USERPROFILE on Windows.
  * @param {Io} io
  */

@@ -18,6 +18,7 @@
     "Show the user a preview first. `plug <client> --json` prints one JSON object, asks no question and changes nothing.",
     "When `replaces` is true in the JSON result, the change removes a different `taskade` entry. Tell the user to look at it in `file` first.",
     "Add `--yes` only after the user agrees to the change. With `--yes`, the CLI applies the change and asks no question.",
+    "`action` in the JSON result of `plug` is `listed`, `preview`, `applied`, `already_connected`, `command_missing`, `manual` or `failed`. With `failed`, `error` tells why, and the exit code is 1.",
     "Read `action` in the JSON result. Only `applied` and `already_connected` mean that the client has the server. Exit code 0 alone does not.",
     "After a change, give the user the `next` step from the JSON result. For most clients, it tells the user how to sign in.",
     "Never put a token on the command line. The sign-in opens in the browser and needs no token.",

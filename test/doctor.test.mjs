@@ -100,6 +100,8 @@ test("doctor --json prints the result as JSON", async (t) => {
   const r = await runCli(box, ["doctor", "--json"], { TASKADE_MCP_URL: server.url, TASKADE_TOKEN: GOOD });
   assert.equal(r.code, 0);
   const result = JSON.parse(r.stdout);
+  assert.deepEqual(Object.keys(result), ["ok", "version", "server", "checks"]);
+  assert.equal(result.version, version);
   assert.equal(result.ok, true);
   assert.equal(result.server, server.url);
   assert.ok(result.checks.some((c) => c.group === "token" && c.status === "ok"));

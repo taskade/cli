@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { main } from "../src/cli.mjs";
+import { AGENT_VARIABLES } from "../src/system.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const CLI = join(here, "..", "bin", "cli.mjs");
@@ -25,7 +26,9 @@ export function sandbox(t) {
   const bin = join(root, "bin");
   const logs = join(root, "logs");
   for (const dir of [home, cwd, bin, logs]) mkdirSync(dir, { recursive: true });
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !SCRUB.test(k)));
+  // An agent can run these tests, so its variables go too.
+  const agents = AGENT_VARIABLES.map((v) => v.name);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !SCRUB.test(k) && !agents.includes(k.toUpperCase())));
   Object.assign(env, {
     PATH: bin,
     HOME: home,
@@ -155,6 +158,42 @@ export async function runInTerminal(box, args, { answer = false, extraEnv = {} }
     },
   });
   return { code, stdout, stderr, questions };
+}
+
+/** The command `script` of macOS and Linux gives a real pseudo terminal, with no dependency. */
+export const HAS_PTY = !IS_WINDOWS && existsSync("/usr/bin/script");
+
+/**
+ * Run bin/cli.mjs in a real pseudo terminal, where nobody answers. `redirect` is a redirection of the shell, such as "2>/dev/null".
+ * `waited` is true when the CLI did not end in `limit` milliseconds. The answer "n" then ends it.
+ */
+export function runInPty(box, args, { extraEnv = {}, redirect = "", limit = 10000 } = {}) {
+  const quote = (word) => `'${word.replace(/'/g, "'\\''")}'`;
+  const inner = `${[process.execPath, CLI, ...args].map(quote).join(" ")} ${redirect}; echo "exit:$?"`;
+  const terminal = process.platform === "darwin" ? `-q /dev/null /bin/sh -c ${quote(inner)}` : `-q -c ${quote(inner)} /dev/null`;
+  return new Promise((resolve) => {
+    // `script` of macOS refuses the socket that Node.js gives as stdin, so `cat` puts a pipe between the two.
+    const child = spawn("/bin/sh", ["-c", `/bin/cat | /usr/bin/script ${terminal}`], {
+      cwd: box.cwd,
+      env: { ...box.env, SHELL: "/bin/sh", TERM: "xterm-256color", ...extraEnv },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    let output = "";
+    let waited = false;
+    const timer = setTimeout(() => {
+      waited = true;
+      child.stdin.write("n\n");
+    }, limit);
+    child.stdout.on("data", (d) => {
+      output += d;
+      if (/exit:\d+/.test(output)) child.stdin.end();
+    });
+    child.on("close", () => {
+      clearTimeout(timer);
+      const [, text, code] = /^([^]*)exit:(\d+)/.exec(output.replaceAll("\r\n", "\n")) ?? [null, output, NaN];
+      resolve({ code: Number(code), output: text, waited });
+    });
+  });
 }
 
 /**
