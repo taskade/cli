@@ -252,6 +252,7 @@ function addToml(config, file) {
     while (tokens[i] === "\n" || tokens[i]?.startsWith("#")) i++;
   };
   const string = (token = "") => {
+    if (/^("""|''')/.test(token)) return token.slice(3, -3);
     if (!token.startsWith('"')) return token.replace(/^'(.*)'$/, "$1");
     try {
       return JSON.parse(token);
@@ -410,7 +411,13 @@ export function clientEntries(io, clientId) {
       ];
     case "codex": {
       const file = codexConfigFile(io);
-      return [{ file, entry: readCodexEntry(file) || undefined, missing: !exists(file), label: "user" }];
+      // Codex loads each form of TOML: https://developers.openai.com/codex/mcp
+      // readCodexEntry reads only the lines that `plug` compares, so it does not find an entry in another form.
+      const server = addToml(Object.create(null), file).mcp_servers?.[SERVER_NAME];
+      const entry = isTable(server)
+        ? { url: server.url, bearer_token_env_var: server.bearer_token_env_var, headers: { ...server.env_http_headers, ...server.http_headers } }
+        : undefined;
+      return [{ file, entry, missing: !exists(file), label: "user" }];
     }
     case "vscode":
       return [{ ...jsonEntry(join(io.cwd, ".vscode", "mcp.json"), "servers"), label: "project" }];

@@ -166,6 +166,15 @@ It checks:
 3. With `TASKADE_TOKEN` set: an MCP `initialize` request and a `tools/list` request with your token. It reports that the token works and the server lists its tools, or the exact refusal of the server.
 4. The clients on your machine, and whether each one has a `taskade` server entry. It also sees a Taskade server that an installed plugin of Claude Code or Codex gives. It only reads the files.
 
+When a `taskade` entry points at another address, the line of the client starts with `fail`, and `Next:` gives the command that replaces the entry:
+
+```text
+fail  Cursor: taskade server in ~/.cursor/mcp.json (user, sign-in) points at https://taskade.com/mcp and not at https://www.taskade.com/mcp.
+      Next: npx @taskade/cli plug cursor
+```
+
+`doctor` only compares the addresses. It sends no request to the address in a config file. It does not judge an address on `localhost` or an address with a variable. When you use another server on purpose, set `TASKADE_MCP_URL` to its address.
+
 This capture shows `plug` and then `doctor` on a machine that has no Taskade server yet:
 
 <p align="center">
@@ -300,7 +309,7 @@ Remove the `taskade` server from the client. Your other servers stay. After a ch
 
 ### Why does my Taskade MCP connection fail?
 
-Run `doctor`. It checks the server, its sign-in metadata, the token in `TASKADE_TOKEN`, the client config files that it can read, and the installed plugins of Claude Code and Codex. When it knows the next step, it prints a `Next:` line. When the line of a client shows a URL, make sure that it is `https://www.taskade.com/mcp`, because the address without `www.` only redirects. An entry that starts a local server shows its command and no URL.
+Run `doctor`. It checks the server, its sign-in metadata, the token in `TASKADE_TOKEN`, the client config files that it can read, and the installed plugins of Claude Code and Codex. When it knows the next step, it prints a `Next:` line. One cause is an address without `www.`, because that address only redirects. The line of the client then starts with `fail` and names the right address, `https://www.taskade.com/mcp`. An entry that starts a local server shows its command and no URL.
 
 ```bash
 npx @taskade/cli doctor

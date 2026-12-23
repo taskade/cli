@@ -772,7 +772,7 @@ test("doctor names the servers that a client loads when it has an entry and a pl
   const { config } = codexPlugin(box, { url: server.url });
   const table = readFileSync(config, "utf8");
   // Claude Code drops the plugin server only for an entry with the same URL. Codex drops it for each entry with the name taskade.
-  for (const [url, dropped] of [[server.url, true], [`${server.url}/`, true], ["https://old.example.com/mcp", false]]) {
+  for (const [url, dropped] of [[server.url, true], [`${server.url}/`, true], ["http://localhost:3000/mcp", false]]) {
     writeFileSync(join(box.home, ".claude.json"), JSON.stringify({ mcpServers: { taskade: { type: "http", url } } }));
     writeFileSync(config, `${table}\n[mcp_servers.taskade]\nurl = "${url}"\n`);
     const claude = await clientLines(box, server, "Claude Code");

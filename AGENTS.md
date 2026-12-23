@@ -65,6 +65,7 @@ The object is the only text on stdout. The output of a client command goes to st
 - In `src/doctor.mjs`, a check calls `add` and prints nothing. `doctor` changes nothing on the machine and starts no client command. Send each request with `request`, which adds the `User-Agent` header and the time limit.
 - `pluginServers` in `src/clients.mjs` reads the plugins of a client from its files. Do not use `claude plugin list` for this, because it can write to the config of Claude Code.
 - Set `redirect: "manual"` on each request that carries the token, so that the token goes only to the server URL.
+- `isWrongAddress` in `src/doctor.mjs` compares the URL of each `taskade` entry with the server URL. Never send a request to the URL in a client config. That address can be wrong, and the entry can hold a token.
 - Add a test for each new code path. Use `sandbox`, `fakeCommand` and `fakeMcpServer` from `test/helpers.mjs`. `npm test` runs only the files that the `test` script in `package.json` names.
 - Do a manual run in a temporary folder. Set `HOME` (`USERPROFILE` on Windows) and `PATH` to temporary folders too, remove `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_PLUGIN_CACHE_DIR` and `CODEX_HOME` from the environment, and start Node.js with its full path. `plug --yes` changes the real config of a client, and `--project` writes into the current folder.
 - The npm package holds `bin/`, `src/`, `package.json`, `README.md` and `LICENSE`. This file stays in the repository.
