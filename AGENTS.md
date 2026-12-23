@@ -21,7 +21,7 @@ The clients are `claude-code` (alias `claude`), `codex`, `cursor`, `vscode` (ali
 - When `replaces` is true, the change removes a different `taskade` entry. The object does not show that entry, because it can hold a secret. Tell the user to look at it in `file` first.
 - When `plug codex --yes` adds the server without `--token`, it also starts the browser sign-in and waits for the user.
 - `plug` starts no sign-in for `claude-code`, `cursor` and `vscode`. After the change, give the `next` step to the user. Without `--token`, it tells the user how to sign in.
-- `plug claude-desktop` cannot add the server. Give the `link` and the `steps` to the user. In an organization, an owner adds the connector for the whole organization.
+- `plug claude-desktop` cannot add the server. Give the `link` to the user. If it does not open the form, give the `steps`. In an organization, an owner adds the connector for the whole organization.
 - The sign-in opens in the browser of the user and needs no token. For a machine with no browser, ask the user to set `TASKADE_TOKEN`, then add `--token`.
 - Never put a token on the command line. The CLI refuses it.
 - Never print, log or commit a config file that holds a token. Without `--json`, do not copy the output of `plug` to a log or an issue. It can show an old `taskade` entry, the lines near the change and the output of a client command, and these can hold secrets. With `--json`, the object shows none of them, and stderr holds the output of a client command. Only the `error` about invalid JSON can quote a few characters of the file.
@@ -43,7 +43,7 @@ The object is the only text on stdout. The output of a client command goes to st
 | `applied` | The client has the server. | Tell the user the `next` step, then offer `firstPrompt`. | 0 |
 | `already_connected` | The client had an equal entry. | When the tools do not show, tell the user the `next` step. | 0 |
 | `command_missing` | The command of the client is not on PATH. | Tell the user the `next` step. After that step, ask the user, then run `apply`. | 0 |
-| `manual` | Only the user can add the server. | Give the `link` and the `steps`, then offer `firstPrompt`. | 0 |
+| `manual` | Only the user can add the server. | Give the `link`. If it does not open the form, give the `steps`. Then offer `firstPrompt`. | 0 |
 | `failed` | `error` tells you why. | When `changed` is true, a part of the change is in place. Do the `next` step when there is one. | 1 |
 
 - Use `action`, `changed` and the keys in code. The text in `error`, `next`, `steps` and `warning` can change in a later version.

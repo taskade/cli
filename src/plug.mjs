@@ -406,6 +406,7 @@ async function plugVsCodeUser(ctx) {
 
 // The link that opens the "Add custom connector" form of Claude with the server URL filled in:
 // https://claude.com/docs/connectors/building/directory-vs-custom#custom-connector-install-link
+// For an owner of an organization, Claude redirects this link to the same form in the organization settings.
 function claudeConnectorLink(url) {
   const query = new URLSearchParams({ modal: "add-custom-connector", connectorName: "Taskade", connectorUrl: url });
   return `https://claude.ai/customize/connectors?${query}`;
@@ -438,7 +439,11 @@ async function plugClaudeDesktop(ctx) {
   note({ link, steps: steps.map((lines) => lines.join(" ")) });
   if (mode === "print") return end("manual", { firstPrompt: FIRST_PROMPT });
   const tool = await copyToClipboard(io, link);
-  out(tool ? `Copied the link to the clipboard (${tool}).` : "No clipboard command found. Copy the link above.");
+  out(
+    tool
+      ? `Copied the link to the clipboard (${tool}). For the 3 steps, copy the URL from step 2.`
+      : "No clipboard command found. Copy the link above.",
+  );
   firstSteps(out, client);
   return end("manual", { copied: Boolean(tool), firstPrompt: FIRST_PROMPT });
 }

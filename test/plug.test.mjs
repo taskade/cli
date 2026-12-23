@@ -563,7 +563,7 @@ test("claude-desktop copies the link when a clipboard command exists, and opens 
   const yes = await runCli(box, ["plug", "claude-desktop", "--yes"], extraEnv);
   for (const r of [terminal, yes]) {
     assert.equal(r.code, 0, r.stderr);
-    assert.ok(r.stdout.includes(`\nCopied the link to the clipboard (${CLIPBOARD}).\n`), r.stdout);
+    assert.ok(r.stdout.includes(`\nCopied the link to the clipboard (${CLIPBOARD}). For the 3 steps, copy the URL from step 2.\n`), r.stdout);
   }
   assert.deepEqual(calls(box, CLIPBOARD).map((c) => c.input), [CLAUDE_LINK, CLAUDE_LINK]);
   for (const name of ["open", "xdg-open"]) assert.deepEqual(calls(box, name), []);
