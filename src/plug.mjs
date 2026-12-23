@@ -486,7 +486,9 @@ async function plugJsonFile(ctx, { file, key, next }) {
     return code;
   }
   const existing = config.data[key]?.[SERVER_NAME];
-  if (existing && deepEqual(existing, entry)) {
+  // Grok Build (formerly Cursor) reads a remote entry with or without "type": "http".
+  const equal = deepEqual(existing, entry) || (client.id === "cursor" && deepEqual(existing, { type: "http", ...entry }));
+  if (existing && equal) {
     out("The file already has this taskade entry. Already connected. Nothing changed.");
     return end("already_connected", token ? {} : { next: signInAgain(next) });
   }

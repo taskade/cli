@@ -246,6 +246,39 @@ test("cursor: an equal entry says already connected and changes nothing", async 
   assert.deepEqual(backups(cursorFile(box)), []);
 });
 
+test("cursor: an entry with type http is equal, with and without a token", async (t) => {
+  const box = sandbox(t);
+  const headers = { Authorization: `Bearer ${TOKEN}` };
+  for (const [entry, args] of [
+    [{ type: "http", url: SERVER }, []],
+    [{ type: "http", url: SERVER, headers }, ["--token"]],
+  ]) {
+    const text = JSON.stringify({ mcpServers: { taskade: entry } });
+    writeJson(cursorFile(box), null, text);
+    const r = await runCli(box, ["plug", "cursor", "--yes", ...args], { TASKADE_TOKEN: TOKEN });
+    assert.equal(r.code, 0, r.stderr);
+    noTokenIn(r);
+    assert.match(r.stdout, /Already connected/);
+    assert.equal(readFileSync(cursorFile(box), "utf8"), text);
+    assert.deepEqual(backups(cursorFile(box)), []);
+  }
+});
+
+test("cursor: an entry with another type, with other headers, or with no token yet is different", async (t) => {
+  const box = sandbox(t);
+  for (const [entry, args] of [
+    [{ type: "sse", url: SERVER }, []],
+    [{ type: "http", url: SERVER, headers: { "X-Team": "a" } }, []],
+    [{ type: "http", url: SERVER }, ["--token"]],
+  ]) {
+    writeJson(cursorFile(box), { mcpServers: { taskade: entry } });
+    const r = await runCli(box, ["plug", "cursor", "--print", ...args], { TASKADE_TOKEN: TOKEN });
+    assert.equal(r.code, 0, r.stderr);
+    noTokenIn(r);
+    assert.match(r.stdout, /The file has a different taskade entry:/);
+  }
+});
+
 test("cursor: a different entry is shown and replaced only after a yes", async (t) => {
   const box = sandbox(t);
   const old = { mcpServers: { taskade: { url: "https://old.example.com/mcp" } } };
