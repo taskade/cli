@@ -7,7 +7,7 @@
 // The token check follows the Streamable HTTP transport:
 // https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http
 
-import { CLIENTS, RUN, TOKEN_PAGE, clientEntries, pluginServers, sameUrl, serverUrl } from "./clients.mjs";
+import { CLIENTS, DEFAULT_SERVER_URL, RUN, SERVER_NAME, TOKEN_PAGE, clientEntries, pluginServers, sameUrl, serverUrl } from "./clients.mjs";
 import { redact } from "./plug.mjs";
 import { getEnv, tildify } from "./system.mjs";
 
@@ -352,7 +352,7 @@ async function checkToken(url, token, add, version) {
   return names;
 }
 
-/** How an entry gets access, and what it points at or runs. The text holds no value of "env", which can be a token. */
+/** How an entry gets access, what it points at or runs, and its address. The text holds no value of "env", which can be a token. */
 function describeEntry(entry) {
   const target = entry.url || entry.serverUrl;
   if (!target && entry.command && typeof entry.command === "string") {
@@ -361,8 +361,7 @@ function describeEntry(entry) {
     const kind = command.includes("@taskade/mcp-server") ? "local package" : "local command";
     return { access: entry.env?.TASKADE_API_KEY ? `${kind}, token` : kind, target: `runs ${command}` };
   }
-  const usesToken = Boolean(entry.headers?.Authorization || entry.bearer_token_env_var);
-  return { access: usesToken ? "token" : "sign-in", target: `points at ${target || "no url"}` };
+  return { access: sendsToken(entry) ? "token" : "sign-in", target: `points at ${target || "no url"}`, address: target };
 }
 
 function checkClient(io, client, add, url) {
@@ -388,13 +387,49 @@ function checkClient(io, client, add, url) {
     add("clients", "fail", `${client.name}: ${tildify(io, p.file)}: ${p.error}.`, "Fix the file. The client cannot read it either.");
   }
   if (found.length) {
+    // The CLI refuses some values of TASKADE_MCP_URL. Then there is no `url`, and the hosted address is the right one.
+    const right = url || DEFAULT_SERVER_URL;
     for (const p of found) {
       const from = p.plugin ? `from the plugin ${p.plugin}` : `in ${tildify(io, p.file)}`;
-      const { access, target } = describeEntry(p.entry);
-      add("clients", "ok", `${client.name}: taskade server ${from} (${p.label}, ${access}) ${target}.`);
+      const { access, target, address } = describeEntry(p.entry);
+      const text = `${client.name}: taskade server ${from} (${p.label}, ${access}) ${target}`;
+      if (isWrongAddress(address, right)) add("clients", "fail", `${text} and not at ${right}.`, replaceStep(client, p.label, access === "token"));
+      else add("clients", "ok", `${text}.`);
     }
     return;
   }
   const where = client.id === "vscode" ? " in .vscode/mcp.json of this folder. The CLI cannot read the user profile" : "";
   add("clients", "skip", `${client.name}: installed, no taskade server found${where}.`, `${RUN} plug ${client.id}`);
+}
+
+/**
+ * True when an entry points at a server that is not `right` and not the hosted one. The hosted address stays right when
+ * TASKADE_MCP_URL names a server for tests. This function only compares. Never send a request to the address of an entry.
+ * The query and a slash at the end do not matter, because a client signs in for the scheme, the host and the path.
+ * It does not judge a URL with a variable such as ${API_URL}, because only the client can read it. It does not judge a
+ * server on this machine, such as the HTTP mode of the local server: https://www.taskade.com/docs/mcp/local#http-sse-mode
+ */
+function isWrongAddress(address, right) {
+  if (!address || /\$\{/.test(address)) return false;
+  let at;
+  try {
+    at = new URL(address);
+  } catch {
+    return true;
+  }
+  if (["localhost", "127.0.0.1", "[::1]"].includes(at.hostname)) return false;
+  const base = ({ origin, pathname }) => origin + pathname.replace(/\/$/, "");
+  return ![right, DEFAULT_SERVER_URL].some((server) => base(new URL(server)) === base(at));
+}
+
+/** True when an entry sends a token. The case of a header name does not matter. */
+function sendsToken({ headers, bearer_token_env_var: variable }) {
+  return Boolean(variable || Object.entries(headers || {}).some(([name, value]) => name.toLowerCase() === "authorization" && value));
+}
+
+/** The command that replaces an entry in its own scope and keeps its kind of access. */
+function replaceStep(client, label, usesToken) {
+  const plug = [RUN, "plug", client.id, label === "project" && "--project", usesToken && "--token"].filter(Boolean).join(" ");
+  // `plug` does not write the local scope of Claude Code, and an entry in that scope hides the entry that `plug` writes.
+  return label === "local" ? `Run claude mcp remove --scope local ${SERVER_NAME}, then ${plug}` : plug;
 }

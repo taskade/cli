@@ -410,7 +410,11 @@ export function clientEntries(io, clientId) {
       ];
     case "codex": {
       const file = codexConfigFile(io);
-      return [{ file, entry: readCodexEntry(file) || undefined, missing: !exists(file), label: "user" }];
+      const entry = readCodexEntry(file) || undefined;
+      // `plug` compares only the URL and the variable, so readCodexEntry reads no header: https://developers.openai.com/codex/mcp
+      const { http_headers, env_http_headers } = addToml(Object.create(null), file).mcp_servers?.[SERVER_NAME] ?? {};
+      if (entry) entry.headers = { ...env_http_headers, ...http_headers };
+      return [{ file, entry, missing: !exists(file), label: "user" }];
     }
     case "vscode":
       return [{ ...jsonEntry(join(io.cwd, ".vscode", "mcp.json"), "servers"), label: "project" }];

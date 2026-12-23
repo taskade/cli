@@ -1,6 +1,6 @@
 {
   "name": "@taskade/cli",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Official Taskade CLI: connect Claude Code, Codex, Grok Build (formerly Cursor), VS Code or Claude Desktop to the hosted Taskade MCP server, and check the connection.",
   "type": "module",
   "bin": {
@@ -11,7 +11,7 @@
     "src/"
   ],
   "scripts": {
-    "test": "node --test test/cli.test.mjs test/plug.test.mjs test/doctor.test.mjs test/system.test.mjs test/packages.test.mjs"
+    "test": "node --test test/cli.test.mjs test/plug.test.mjs test/doctor.test.mjs test/doctor-address.test.mjs test/system.test.mjs test/packages.test.mjs"
   },
   "keywords": [
     "taskade",
