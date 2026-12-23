@@ -19,11 +19,11 @@ The clients are `claude-code` (alias `claude`), `codex`, `cursor`, `vscode` (ali
 - Run `plug <client> --print` first. It shows the change and changes nothing. Without `--print` or `--yes`, `plug <client>` can also ask a question in a terminal and wait.
 - Add `--yes` only after the user agrees to the change. `--yes` asks no question.
 - When `plug codex --yes` adds the server without `--token`, it also starts the browser sign-in and waits for the user.
-- `plug` starts no sign-in for `claude-code`, `cursor` and `vscode`. After the change, the last line of the output gives the next step. Tell it to the user.
+- `plug` starts no sign-in for `claude-code`, `cursor` and `vscode`. After the change, give the last line of the output to the user. Without `--token`, it tells the user how to sign in.
 - `plug claude-desktop` cannot add the server. It prints 3 steps. Give them to the user.
 - The sign-in opens in the browser of the user and needs no token. For a machine with no browser, ask the user to set `TASKADE_TOKEN`, then add `--token`.
 - Never put a token on the command line. The CLI refuses it.
-- Never print, log or commit a config file that holds a token. Do not copy the output of `plug` to a log or an issue. It can show an old `taskade` entry and the lines near the change, and these can hold secrets.
+- Never print, log or commit a config file that holds a token. Do not copy the output of `plug` to a log or an issue. It can show an old `taskade` entry, the lines near the change and the output of a client command, and these can hold secrets.
 - The CLI does not see a server that a plugin gives. When the Taskade plugin is installed in a client, do not run `plug` for that client.
 - Read the result of `doctor --json`: `{ ok, server, checks }`. Each check has a `group`, a `status` (`ok`, `fail` or `skip`) and a `message`. It has a `next` when the CLI knows the next step.
 - Exit code 0 means that the CLI ended with no error. It does not mean that the client is connected. Print mode, a declined question and a client command that is not on PATH also give 0.
@@ -39,7 +39,7 @@ The clients are `claude-code` (alias `claude`), `codex`, `cursor`, `vscode` (ali
 - When a client has its own command, use it: `claude mcp add`, `codex mcp add`, `code --add-mcp`. Edit a config file only when the client documents no command for that file.
 - Write a JSON config file only through `src/config-file.mjs`. It keeps every other key and server, keeps the file mode, writes a backup first, and renames a temp file over the old file. Never overwrite a file that holds invalid JSON.
 - In `src/plug.mjs`, two checks come before each change to a client config. Return when `ctx.mode` is `"print"`. Then call `confirm`, which needs `--yes` or a "y" in the terminal. With no terminal and no `--yes`, the mode is `"print"`.
-- In `src/plug.mjs`, write each line with `out` or `fail`. They send the text through `redact`, which masks tokens.
+- In `src/plug.mjs`, write each line with `out` or `fail`. They send the text through `redact`, which masks tokens. `runCommand` shows the output of a client command as it is, so that output can hold a token.
 - In `src/doctor.mjs`, a check calls `add` and prints nothing. `doctor` changes nothing on the machine.
 - Set `redirect: "manual"` on each request that carries the token, so that the token goes only to the server URL.
 - Add a test for each new code path. Use `sandbox`, `fakeCommand` and `fakeMcpServer` from `test/helpers.mjs`. `npm test` runs only the files that the `test` script in `package.json` names.
