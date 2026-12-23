@@ -1,0 +1,15 @@
+# Version updates for the GitHub Actions that the workflows pin to a commit SHA.
+# Dependabot alerts do not cover an action that is pinned to a SHA.
+# Once a month, Dependabot puts all updates in one pull request. It changes the SHA and the version in the comment.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: ci

@@ -1,0 +1,43 @@
+name: Add a client
+description: Ask for an MCP client that the CLI does not know yet
+labels: ["client request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The CLI adds a client only when two things exist: a public documentation page from the maker of the client, and one real sign-in to Taskade from that client. This form asks for both.
+
+        This issue is public. Do not paste a token.
+  - type: input
+    id: client
+    attributes:
+      label: Client
+      description: The name of the client and a link to its website.
+    validations:
+      required: true
+  - type: input
+    id: docs
+    attributes:
+      label: Official MCP documentation
+      description: A link to the page where the maker of the client shows how to add a remote MCP server.
+      placeholder: https://
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Add command or config file
+      description: The command that adds a remote server, or the path of the config file and an example entry. If the path is different on macOS, Windows and Linux, name each one.
+    validations:
+      required: true
+  - type: dropdown
+    id: sign-in
+    attributes:
+      label: Sign-in to Taskade from this client
+      description: Add the server `https://www.taskade.com/mcp` to the client, then sign in with your Taskade account.
+      options:
+        - I signed in, and the client shows the Taskade tools
+        - I tried, and it failed
+        - I did not try
+    validations:
+      required: true

@@ -1,0 +1,14 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Taskade MCP documentation
+    url: https://www.taskade.com/docs/mcp
+    about: How to connect a client to the hosted Taskade MCP server
+  - name: A tool of the MCP server returns an error
+    url: https://github.com/taskade/mcp/issues/new/choose
+    about: This CLI only connects a client. Report a problem with a tool in taskade/mcp.
+  - name: Taskade help center
+    url: https://help.taskade.com/en/
+    about: Questions about your Taskade account, your plan or the Taskade app
+  - name: Report a security problem
+    url: https://github.com/taskade/cli/security/policy
+    about: Do not open a public issue for a security problem. The policy names the private channel.
