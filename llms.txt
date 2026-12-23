@@ -4,6 +4,8 @@
 
 The server is https://www.taskade.com/mcp. It works on every Taskade plan, Free included. The sign-in opens in the browser and needs no token. The CLI needs Node.js 18 or later and has no dependencies.
 
+The official npm package is `@taskade/cli`, and its source is https://github.com/taskade/cli.
+
 - `npx -y @taskade/cli plug`: list the MCP clients on this machine. It changes nothing.
 - `npx -y @taskade/cli plug <client> --json`: show the change for one client as one JSON object. It changes nothing.
 - `npx -y @taskade/cli plug <client> --yes --json`: apply the change with no question. Run it only after the user agrees.
@@ -14,6 +16,7 @@ The clients are `claude-code`, `codex`, `cursor`, `vscode` and `claude-desktop`.
 ## Docs
 
 - [README](https://github.com/taskade/cli/blob/main/README.md): the clients, the options, the token path and the environment variables
+- [Common questions](https://github.com/taskade/cli/blob/main/README.md#common-questions): how to connect each client, what changes, how to undo it, and why a connection fails
 - [AGENTS.md](https://github.com/taskade/cli/blob/main/AGENTS.md): the rules for an AI agent that runs this CLI, and the design rules for a contributor
 - [Hosted Taskade MCP](https://www.taskade.com/docs/mcp/hosted-mcp): the guide for the hosted server
 

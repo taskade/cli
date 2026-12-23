@@ -2,15 +2,17 @@
   <img src="https://raw.githubusercontent.com/taskade/cli/main/assets/social-preview.png" alt="Banner for taskade/cli with the line Connect your AI client to Taskade with one command. A terminal card shows npx @taskade/cli plug and npx @taskade/cli doctor. Chips name Claude Code, Codex, VS Code and Claude Desktop." width="640">
 </p>
 
-# @taskade/cli
+# Taskade CLI
 
-Connect your AI client to Taskade with one command:
+The Taskade CLI connects Claude Code, Codex, Grok Build (formerly Cursor) or VS Code to Taskade. Run this command to start:
 
 ```bash
 npx @taskade/cli plug
 ```
 
-The command lists the MCP clients on your machine and the command to run for each. It changes nothing.
+The command lists the MCP clients on your machine and the command to run for each. It changes nothing. For Claude Desktop, the CLI gives you a link and the steps.
+
+Your client then uses the hosted Taskade MCP server, `https://www.taskade.com/mcp`. The server works on every Taskade plan, Free included. You sign in with your Taskade account in the browser (OAuth), so you need no API key.
 
 <p align="center">
   <a href="https://www.taskade.com/docs/mcp/hosted-mcp"><img src="https://www.taskade.com/static_images/newsletter-gifs/2026-04-19-taskade-speaks-mcp-lite.gif" width="520" alt="The Taskade logo at the center. App icons such as Gmail, GitHub, Slack and Discord appear around it one by one."></a>
@@ -28,9 +30,6 @@ Set up Taskade for me. Read and follow https://www.taskade.com/SKILL.md
 - The Taskade MCP server and plugin: [taskade/mcp](https://github.com/taskade/mcp)
 - The hosted server guide: [Hosted Taskade MCP](https://www.taskade.com/docs/mcp/hosted-mcp)
 - The Taskade documentation: [docs.taskade.com](https://docs.taskade.com) (open source at [taskade/docs](https://github.com/taskade/docs))
-- The rules for an AI agent that runs this CLI: [AGENTS.md](https://github.com/taskade/cli/blob/main/AGENTS.md)
-
-The hosted server is `https://www.taskade.com/mcp`. It works on every Taskade plan, Free included. Clients sign in with your Taskade account in the browser (OAuth), so you need no token.
 
 ### Try this first
 
@@ -164,6 +163,12 @@ It checks:
 3. With `TASKADE_TOKEN` set: an MCP `initialize` request and a `tools/list` request with your token. It reports that the token works and the server lists its tools, or the exact refusal of the server.
 4. The clients on your machine, and whether each one has a `taskade` server entry. It only reads the files.
 
+This capture shows `plug` and then `doctor` on a machine that has no Taskade server yet:
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/taskade/cli/main/assets/terminal.png" alt="Terminal capture of two commands. npx @taskade/cli plug lists Claude Code, Grok Build (formerly Cursor) and VS Code with the command for each one, and says: Nothing changed. npx @taskade/cli doctor shows ok for Node.js, the server and its sign-in metadata. It gives the next command for each installed client that has no Taskade server, and says: Every check passed." width="820">
+</p>
+
 Example, with a token that the server does not accept:
 
 ```text
@@ -203,6 +208,108 @@ An unknown command prints a short message and exits 1.
 
 Node.js 18 or later. The CLI has no dependencies.
 
+## Use with an AI agent
+
+An AI agent can run this CLI for you. [AGENTS.md](https://github.com/taskade/cli/blob/main/AGENTS.md) holds the rules: preview the change with `--json`, ask the user, then apply it. [llms.txt](https://github.com/taskade/cli/blob/main/llms.txt) is the short version.
+
+## Common questions
+
+### What does the Taskade CLI do?
+
+It connects an AI client to Taskade and checks the connection. It does not manage tasks itself. After you connect, your AI client works with your projects, AI agents and automations. You do not need to install the CLI, because `npx` downloads it and runs it:
+
+```bash
+npx @taskade/cli help
+```
+
+### How do I connect Claude Code to Taskade?
+
+Run this command. When it asks, type "y". The CLI runs `claude mcp add` for you. Then start Claude Code, type `/mcp`, select `taskade`, and sign in with your Taskade account.
+
+```bash
+npx @taskade/cli plug claude-code
+```
+
+### How do I connect Codex to Taskade?
+
+Run this command. When it asks, type "y". The CLI runs `codex mcp add`, and your browser opens for the sign-in. Then start Codex and type `/mcp` to see the `taskade` server.
+
+```bash
+npx @taskade/cli plug codex
+```
+
+### How do I connect Grok Build (formerly Cursor) to Taskade?
+
+Run this command. When it asks, type "y". The client name is `cursor`, and the CLI adds one `taskade` entry to `~/.cursor/mcp.json`. Then open the MCP settings of the editor, find `taskade`, and sign in.
+
+```bash
+npx @taskade/cli plug cursor
+```
+
+### How do I connect VS Code to Taskade?
+
+Run this command. When it asks, type "y". The CLI runs `code --add-mcp`, which adds the server to your VS Code user profile. Then run `MCP: List Servers` in VS Code, start `taskade`, and sign in.
+
+```bash
+npx @taskade/cli plug vscode
+```
+
+### How do I connect Claude Desktop to Taskade?
+
+Run this command. It prints a link that opens the connector form with the Taskade URL filled in, and the steps for the app. You add the connector and sign in, because Claude keeps connectors in your Claude account and not in a file. In an organization, an owner adds the connector.
+
+```bash
+npx @taskade/cli plug claude-desktop
+```
+
+### Does Taskade MCP need an API key?
+
+No. The hosted server uses OAuth, so you sign in with your Taskade account in the browser. A machine with no browser needs a personal access token, and so does the local package `@taskade/mcp-server`. For the CLI, create a token at [https://www.taskade.com/settings/api](https://www.taskade.com/settings/api), set it in `TASKADE_TOKEN`, and add `--token`:
+
+```bash
+npx @taskade/cli plug cursor --token
+```
+
+### Does Taskade MCP work on the Free plan?
+
+Yes. The hosted Taskade MCP server works on every Taskade plan, Free included, and `npx @taskade/cli plug` is the same command on each plan. On a Free workspace, verify your email address first. The [hosted server guide](https://www.taskade.com/docs/mcp/hosted-mcp) lists the daily limit on MCP calls for each plan.
+
+### What does the CLI change on my computer?
+
+`plug` with a client name adds or replaces one `taskade` entry in the config of that client. Without `--yes`, it asks you first in a terminal, and it only prints the change on a pipe. For Claude Desktop, it asks nothing and changes only the clipboard. `plug` with no client name, `doctor` and `--print` change nothing:
+
+```bash
+npx @taskade/cli plug cursor --print
+```
+
+### How do I undo the change and remove Taskade from a client?
+
+Remove the `taskade` server from the client. Your other servers stay. After a change with `--project`, delete the entry from the project file.
+
+| Client | How to remove the server |
+| --- | --- |
+| Claude Code | `claude mcp remove --scope user taskade` |
+| Codex | `codex mcp remove taskade` |
+| Grok Build (formerly Cursor) | Delete the `taskade` entry from `~/.cursor/mcp.json`, or restore the backup copy beside it. |
+| VS Code | Run `MCP: Open User Configuration`, then delete the `taskade` entry. |
+| Claude Desktop | Open Customize, then Connectors. In the menu of the Taskade connector, select Remove. |
+
+### Why does my Taskade MCP connection fail?
+
+Run `doctor`. It checks the server, its sign-in metadata, the token in `TASKADE_TOKEN`, and the client config files that it can read. When it knows the next step, it prints a `Next:` line. In the line of each client, make sure that the URL is `https://www.taskade.com/mcp`, because the address without `www.` only redirects.
+
+```bash
+npx @taskade/cli doctor
+```
+
+### Which npm package is the official Taskade CLI?
+
+It is [`@taskade/cli`](https://www.npmjs.com/package/@taskade/cli), and its source is [taskade/cli](https://github.com/taskade/cli) on GitHub. If `npx taskade` ends with the error `could not determine executable to run`, your npm uses a version of the package `taskade` that has no command. Run `npx @taskade/cli` in place of it:
+
+```bash
+npx @taskade/cli --version
+```
+
 ## For maintainers
 
 The design rules and the steps to add a client are in [AGENTS.md](AGENTS.md#work-on-this-repository).
@@ -236,7 +343,7 @@ After the correction, re-run the failed job. Do not re-run the job of an older v
 
 ## Security
 
-Report a vulnerability to security@taskade.com. See [SECURITY.md](SECURITY.md).
+Report a vulnerability to support@taskade.com. See [SECURITY.md](SECURITY.md).
 
 ## License
 

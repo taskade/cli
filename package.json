@@ -1,7 +1,7 @@
 {
   "name": "@taskade/cli",
   "version": "0.3.1",
-  "description": "Connect Claude Code, Codex, Grok Build (formerly Cursor), VS Code or Claude Desktop to the hosted Taskade MCP server, and check the connection.",
+  "description": "Official Taskade CLI: connect Claude Code, Codex, Grok Build (formerly Cursor), VS Code or Claude Desktop to the hosted Taskade MCP server, and check the connection.",
   "type": "module",
   "bin": {
     "taskade": "./bin/cli.mjs"
@@ -21,6 +21,7 @@
     "codex",
     "cursor",
     "vscode",
+    "claude-desktop",
     "ai-agent",
     "ai-agents",
     "mcp-server",
@@ -30,7 +31,7 @@
     "grok-build"
   ],
   "license": "MIT",
-  "homepage": "https://github.com/taskade/cli",
+  "homepage": "https://www.taskade.com/docs/mcp",
   "bugs": "https://github.com/taskade/cli/issues",
   "repository": {
     "type": "git",

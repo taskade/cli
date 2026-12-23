@@ -72,4 +72,4 @@ To add a client:
 1. In `src/clients.mjs`, add the client to `CLIENTS`, with a link to its public MCP documentation. The help and the client list come from this array.
 2. In the same file, add its entry format to `expectedEntry` and its config files to `clientEntries`. `plug` uses the entry, and `doctor` reads the files. Make sure that `checkClient` in `src/doctor.mjs` knows the URL key and the token key of the entry.
 3. In `src/plug.mjs`, add a `case` to the `switch` in `connect`. Call `plugJsonFile` for a JSON file, or write a function like `plugCodex` for a client command.
-4. Add tests, and name the client in `README.md`, `AGENTS.md`, `llms.txt` and `package.json`.
+4. Add tests, and name the client in `README.md`, `AGENTS.md`, `llms.txt`, `context7.json` and `package.json`.
