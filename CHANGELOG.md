@@ -6,23 +6,23 @@ This version changes only the text that the CLI prints. No exit code, no `action
 
 ### Changed
 
-- The CLI names the editor "Grok Build (formerly Cursor)" in each sentence: the client list, the lines of `plug cursor`, the lines of `doctor` and the help. It said "Cursor". The client name `cursor` and the config paths do not change. With `plug --json`, the `name` of the client in `clients` and the `next` of `cursor` hold the new text. (#28)
-- `plug` with no client name gives each client that it did not find on a line of its own, with its command. With no client on the machine, the list gave no command, so the user had no next step. (#28)
-- A wrong argument gets a second line with the next step. An unknown option gives the options of the command. An unknown command gives the three commands. A second client name says that `plug` takes one client. An unknown client says that `cursor` is Grok Build. (#28)
-- When the command of a client is not on PATH, `plug` says "Nothing changed.", gives the install step on one line, and gives the command to run after it. It said "run the command above", and it did not say that nothing changed. (#28)
-- When a client already has the server, `plug claude-code` and `plug codex` name the place of the entry and show no command. They showed the command that they did not run. (#28)
-- In print mode, `plug cursor` and `plug vscode --project` name the step after the change "After the change:". The last line still gives the command that applies the change. The step had the label "Next:" and stood before "Nothing changed.". (#28)
-- A text that does not fit in 80 columns has one sentence on each line: the lines of `plug claude-desktop`, the token warning, and each check of `doctor`. `plug claude-desktop` says first why the CLI cannot add the connector. The result of `--json` keeps each text in one string. (#28)
-- The help gives three examples before the commands, names `-y` beside `--yes`, says that `cursor` is Grok Build, and fits in 80 columns. (#28)
-- `doctor` says "no connection" for a network error, with the cause in parentheses. It said "fetch failed". (#28)
+- The CLI names the editor "Grok Build (formerly Cursor)" in each sentence: the client list, the lines of `plug cursor`, the lines of `doctor` and the help. It said "Cursor". The client name `cursor` and the config paths do not change. With `plug --json`, the `name` of the client in `clients` and the `next` of `cursor` hold the new text. (#30)
+- `plug` with no client name gives each client that it did not find on a line of its own, with its command. With no client on the machine, the list gave no command, so the user had no next step. (#30)
+- A wrong argument gets a second line with the next step. An unknown option gives the options of the command. An unknown command gives the three commands. A second client name says that `plug` takes one client. An unknown client says that `cursor` is Grok Build. (#30)
+- When the command of a client is not on PATH, `plug` says "Nothing changed.", gives the install step on one line, and gives the command to run after it. It said "run the command above", and it did not say that nothing changed. (#30)
+- When a client already has the server, `plug claude-code` and `plug codex` name the place of the entry and show no command. They showed the command that they did not run. (#30)
+- In print mode, `plug cursor` and `plug vscode --project` name the step after the change "After the change:". The last line still gives the command that applies the change. The step had the label "Next:" and stood before "Nothing changed.". (#30)
+- A text that does not fit in 80 columns has one sentence on each line: the lines of `plug claude-desktop`, the token warning, and each check of `doctor`. `plug claude-desktop` says first why the CLI cannot add the connector. The result of `--json` keeps each text in one string. (#30)
+- The help gives three examples before the commands, names `-y` beside `--yes`, says that `cursor` is Grok Build, and fits in 80 columns. (#30)
+- `doctor` says "no connection" for a network error, with the cause in parentheses. It said "fetch failed". (#30)
 
 ### Fixed
 
-- `plug cursor` and `plug vscode --project` print the step to sign in again when the file already has the entry. Only `--json` gave this step. (#28)
-- `plug claude-code` prints the command that adds the new entry when `claude mcp add` fails after the removal of the old entry. Only `--json` gave this command. (#28)
-- For a config file that `JSON.parse` refuses, `plug` and `doctor` say that the CLI reads only JSON with no comment and no trailing comma. `doctor` said "The client cannot read it either." That is false for a client that reads a file with comments. (#28)
-- The token warning of `plug vscode --token` says "Anyone who can read the profile". It said "the file" for the user profile. (#28)
-- `plug --token` with no `TASKADE_TOKEN` says to set the variable and to run the command again. It gave only the page that creates a token. (#28)
+- `plug cursor` and `plug vscode --project` print the step to sign in again when the file already has the entry. Only `--json` gave this step. (#30)
+- `plug claude-code` prints the command that adds the new entry when `claude mcp add` fails after the removal of the old entry. Only `--json` gave this command. (#30)
+- For a config file that `JSON.parse` refuses, `plug` and `doctor` say that the CLI reads only JSON with no comment and no trailing comma. `doctor` said "The client cannot read it either." That is false for a client that reads a file with comments. (#30)
+- The token warning of `plug vscode --token` says "Anyone who can read the profile". It said "the file" for the user profile. (#30)
+- `plug --token` with no `TASKADE_TOKEN` says to set the variable and to run the command again. It gave only the page that creates a token. (#30)
 
 ## 0.3.2
 
