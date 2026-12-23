@@ -560,8 +560,10 @@ const PROMPT = "Show me what is in my Taskade workspace and what you can do for 
 const SKILLS = "npx skills add taskade/skills";
 
 test("README.md gives the same first prompt as the CLI", () => {
-  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
-  assert.ok(readme.includes(`\n${PROMPT}\n`) && readme.includes(`"firstPrompt": "${PROMPT}"`));
+  // Git on Windows can give the file CRLF line endings.
+  const lines = readFileSync(new URL("../README.md", import.meta.url), "utf8").split(/\r?\n/);
+  assert.ok(lines.includes(PROMPT), "the block to paste");
+  assert.ok(lines.includes(`  "firstPrompt": "${PROMPT}"`), "the example object");
 });
 
 test("an applied change ends with a first prompt and the skills line", async (t) => {
@@ -709,9 +711,17 @@ test("--json --yes: file and backup are absolute paths, and replaces tells that 
   const box = sandbox(t);
   const old = JSON.stringify({ mcpServers: { taskade: { url: "https://old.example.com/mcp" } } });
   writeJson(cursorFile(box), null, old);
-  const preview = await plugJson(box, ["cursor"]);
-  assert.equal(preview.replaces, true);
-  assert.ok(!JSON.stringify(preview).includes("old.example.com"), "the result does not copy the current entry");
+  // The object has no copy of the current entry, because an entry can hold a secret.
+  assert.deepEqual(await plugJson(box, ["cursor"]), {
+    ok: true,
+    client: "cursor",
+    action: "preview",
+    changed: false,
+    file: cursorFile(box),
+    block: { mcpServers: { taskade: { url: SERVER } } },
+    replaces: true,
+    apply: "npx -y @taskade/cli plug cursor --yes --json",
+  });
   assert.equal(readFileSync(cursorFile(box), "utf8"), old);
   const result = await plugJson(box, ["cursor", "--yes"]);
   assert.equal(result.replaces, true);
@@ -779,8 +789,11 @@ test("--json claude-desktop: manual, with the steps", async (t) => {
   assert.equal(result.action, "manual");
   assert.equal(result.changed, false);
   assert.equal(result.steps.length, 3);
-  assert.ok(result.steps[1].includes(SERVER));
-  assert.ok(result.steps.every((step) => !step.includes("\n")));
+  assert.equal(
+    result.steps[1],
+    `Click "+ Add", then "Add custom connector". Type Taskade as the name and paste ${SERVER} as the URL. ` +
+      'Keep the default sign-in settings and click "Continue" until you can click "Add".',
+  );
   assert.equal(result.firstPrompt, PROMPT);
   assert.equal(result.copied, undefined, "with no --yes, the clipboard does not change");
   assert.equal((await plugJson(box, ["claude-desktop", "--yes"])).copied, false, "no clipboard command");
@@ -995,24 +1008,33 @@ test("a client command that prints the token shows only its start, on stdout and
   assert.deepEqual(json.stderr.trim().split("\n").sort(), ['Headers: {"Authorization": "Bearer tskdp_…"}', "debug: tskdp_…"]);
 });
 
-// The config folder of Claude Code
+// The config folder of Claude Code and of Codex
 
 test("CLAUDE_CONFIG_DIR moves the user file of Claude Code, for plug and for doctor", async (t) => {
   const box = sandbox(t);
   fakeCommand(box, "claude");
-  const file = join(box.cwd, "claude-config", ".claude.json");
-  writeJson(file, { mcpServers: { taskade: { type: "http", url: SERVER } } });
-  // Claude Code does not expand "~", so a relative folder is possible. The result still has an absolute path.
-  for (const dir of [join(box.cwd, "claude-config"), "claude-config"]) {
-    const env = { CLAUDE_CONFIG_DIR: dir, TASKADE_MCP_URL: SERVER };
-    const result = await plugJson(box, ["claude-code"], env);
-    assert.equal(result.action, "already_connected");
-    // The current folder can be a symbolic link, so compare only the end of the path.
-    assert.ok(isAbsolute(result.file) && result.file.endsWith(join("work", "claude-config", ".claude.json")), result.file);
-    const text = await runCli(box, ["plug", "claude-code"], env);
-    assert.ok(text.stdout.includes(`Claude Code keeps the server in ${join(dir, ".claude.json")}, for all of your projects.`));
-  }
-  const doctor = await runCli(box, ["doctor", "--json"], { CLAUDE_CONFIG_DIR: "claude-config", TASKADE_MCP_URL: await downUrl() });
+  const dir = join(box.root, "claude-config");
+  writeJson(join(dir, ".claude.json"), { mcpServers: { taskade: { type: "http", url: SERVER } } });
+  const env = { CLAUDE_CONFIG_DIR: dir, TASKADE_MCP_URL: await downUrl() };
+  const text = await runCli(box, ["plug", "claude-code"], { CLAUDE_CONFIG_DIR: dir });
+  assert.ok(text.stdout.includes(`Claude Code keeps the server in ${join(dir, ".claude.json")}, for all of your projects.`));
+  assert.match(text.stdout, /Already connected/);
+  const doctor = await runCli(box, ["doctor", "--json"], env);
   const claude = JSON.parse(doctor.stdout).checks.filter((c) => c.message.startsWith("Claude Code: "));
   assert.deepEqual(claude.map((c) => c.status), ["ok"]);
+});
+
+test("a relative config folder starts at the current folder, and file is the absolute path", async (t) => {
+  const box = sandbox(t);
+  const claude = join(box.cwd, "claude-config", ".claude.json");
+  const codex = join(box.cwd, "codex-home", "config.toml");
+  writeJson(claude, { mcpServers: { taskade: { type: "http", url: SERVER } } });
+  writeJson(codex, null, `[mcp_servers.taskade]\nurl = "${SERVER}"\n`);
+  const extraEnv = { CLAUDE_CONFIG_DIR: "claude-config", CODEX_HOME: "codex-home" };
+  // The process of the tests runs in another folder, so a read from there finds no entry.
+  for (const [client, file] of [["claude-code", claude], ["codex", codex]]) {
+    const result = resultOf(await runInTerminal(box, ["plug", client, "--json"], { extraEnv }));
+    assert.equal(result.action, "already_connected", client);
+    assert.equal(result.file, file);
+  }
 });

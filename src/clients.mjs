@@ -3,7 +3,7 @@
 // documentation that shows its config shape and file location.
 
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { readConfig } from "./config-file.mjs";
 import { exists, getEnv, homeDir, which } from "./system.mjs";
 
@@ -106,9 +106,12 @@ export function expectedEntry(clientId, url, token) {
   }
 }
 
-/** The user file of Claude Code. CLAUDE_CONFIG_DIR moves it: https://code.claude.com/docs/en/claude-directory */
+/**
+ * The user file of Claude Code. CLAUDE_CONFIG_DIR moves it: https://code.claude.com/docs/en/claude-directory
+ * Claude Code does not expand "~", so a relative folder starts at the current folder.
+ */
 export function claudeUserFile(io) {
-  return join(getEnv(io.env, "CLAUDE_CONFIG_DIR") || homeDir(io), ".claude.json");
+  return resolve(io.cwd, getEnv(io.env, "CLAUDE_CONFIG_DIR") || homeDir(io), ".claude.json");
 }
 
 export function codexConfigFile(io) {

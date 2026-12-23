@@ -248,7 +248,7 @@ async function plugClaudeCode(ctx) {
   const signIn = token
     ? "Claude Code sends your token, so no sign-in is needed."
     : "Next: start Claude Code, type /mcp, select taskade, and sign in.";
-  note({ file: resolve(io.cwd, file) });
+  note({ file });
 
   if (existing && deepEqual(existing, expected)) {
     out("Claude Code already has this taskade server. Already connected. Nothing changed.");
@@ -304,7 +304,9 @@ async function plugCodex(ctx) {
   if (token) args.push("--bearer-token-env-var", "TASKADE_TOKEN");
   const login = ["mcp", "login", SERVER_NAME];
   const file = codexConfigFile(io);
-  const existing = readCodexEntry(file);
+  // CODEX_HOME can be a relative folder. Read the same file that the result names.
+  const path = resolve(io.cwd, file);
+  const existing = readCodexEntry(path);
   const expected = expectedEntry("codex", url, token);
 
   out("Codex adds the server with its own commands:");
@@ -314,7 +316,7 @@ async function plugCodex(ctx) {
     out("Codex reads the token from TASKADE_TOKEN each time it starts. The config file holds only the variable name.");
     out("Set TASKADE_TOKEN in the environment where Codex runs.");
   }
-  note({ file: resolve(io.cwd, file) });
+  note({ file: path });
 
   if (existing && deepEqual(existing, expected)) {
     out("Codex already has this taskade server. Already connected. Nothing changed.");
@@ -352,7 +354,7 @@ async function plugCodex(ctx) {
     });
   const added = await run(bin, args, { capture: true });
   // A new Codex writes its config before it starts the sign-in, so a failed add can leave the server added.
-  const now = readCodexEntry(file);
+  const now = readCodexEntry(path);
   if (added.code === 0 || !deepEqual(now, existing)) note({ changed: true });
   if (added.code !== 0) {
     if (!token && deepEqual(now, expected)) return signInFailed();
