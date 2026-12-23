@@ -300,7 +300,7 @@ Remove the `taskade` server from the client. Your other servers stay. After a ch
 
 ### Why does my Taskade MCP connection fail?
 
-Run `doctor`. It checks the server, its sign-in metadata, the token in `TASKADE_TOKEN`, and the client config files that it can read. When it knows the next step, it prints a `Next:` line. In the line of each client, make sure that the URL is `https://www.taskade.com/mcp`, because the address without `www.` only redirects.
+Run `doctor`. It checks the server, its sign-in metadata, the token in `TASKADE_TOKEN`, the client config files that it can read, and the installed plugins of Claude Code and Codex. When it knows the next step, it prints a `Next:` line. When the line of a client shows a URL, make sure that it is `https://www.taskade.com/mcp`, because the address without `www.` only redirects. An entry that starts a local server shows its command and no URL.
 
 ```bash
 npx @taskade/cli doctor

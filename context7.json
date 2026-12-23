@@ -13,7 +13,7 @@
     "Never put a token on the command line. The sign-in opens in the browser and needs no token.",
     "The clients are `claude-code`, `codex`, `cursor`, `vscode` and `claude-desktop`. The client `cursor` is Grok Build (formerly Cursor).",
     "The CLI cannot add the server to Claude Desktop. Give the user the `link` from the JSON result. If it does not open the form, give the `steps`.",
-    "When the Taskade plugin is installed in a client, the client has the server already, and `plug` is not necessary.",
+    "When the Taskade plugin is installed in a client for all projects, the client has the server already, and `plug` is not necessary. For Claude Code and Codex, `plug` then gives `already_connected`.",
     "When a connection fails, use `doctor --json`. It checks the server, reads the client config files and changes nothing.",
     "The CLI has no command for tasks or projects. After the connection, the client works with Taskade through the MCP server https://www.taskade.com/mcp."
   ]
