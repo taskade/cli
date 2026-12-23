@@ -94,7 +94,7 @@ npx @taskade/cli plug cursor --token
 npx @taskade/cli doctor
 ```
 
-`doctor` answers "why does my connection fail?" in plain lines. Each line starts with `ok`, `fail`, or `--` (skipped), and a failed line gives the next step. It changes nothing on your machine. `whoami` is an alias of `doctor`.
+`doctor` answers "why does my connection fail?" in plain lines. Each line starts with `ok`, `fail`, or `--` (skipped), and a failed line gives the next step when the CLI knows one. It changes nothing on your machine. `whoami` is an alias of `doctor`.
 
 It checks:
 
@@ -148,12 +148,23 @@ Run the tests with `npm test`. The tests use a temporary HOME and PATH, fake cli
 To release a version:
 
 1. Set the version in `package.json` and add a section to `CHANGELOG.md`.
-2. Publish a GitHub release with the tag `v<version>`. The `Release` workflow checks that the tag equals the version, runs the tests, and publishes to npm with provenance.
+2. Publish a GitHub release with the tag `v<version>`. The `Release` workflow checks that the tag equals the version, runs the tests, and publishes to npm with provenance. A draft release or a tag alone does not start the workflow.
 
 The `Release` workflow uses npm trusted publishing (OIDC), so the repository holds no npm token. It cannot work before these two steps, which an owner of the npm scope must do once:
 
 1. Publish the first version by hand from a clean checkout: `npm publish --access public`.
-2. On npmjs.com, open the settings of `@taskade/cli` and add a trusted publisher: GitHub Actions, organization `taskade`, repository `cli`, workflow `release.yml`.
+2. When a release is ready, open the settings of `@taskade/cli` on npmjs.com and add a trusted publisher: GitHub Actions, organization `taskade`, repository `cli`, workflow `release.yml`, no environment name. Select "Allow `npm publish`".
+
+These [npm rules](https://docs.npmjs.com/trusted-publishers) can stop a release:
+
+- By default, a new trusted publisher allows only `npm stage publish`. The workflow runs `npm publish`.
+- If a new trusted publisher completes no successful publish within 2 days, it expires. After its first successful publish, it does not expire.
+- All fields are case-sensitive, and the workflow file name needs its `.yml` extension. npm does not verify the fields when you save them.
+
+If the publish step fails, read the error in the log:
+
+- `E404` can mean that the trusted publisher is missing, that it expired, or that a field is wrong. Delete an expired or wrong one, add a new one, and re-run the failed job.
+- `E403` with "OIDC permission denied for this action" can mean that the trusted publisher does not allow `npm publish`. Select "Allow `npm publish`" for it in the package settings, and re-run the failed job.
 
 ## Security
 
