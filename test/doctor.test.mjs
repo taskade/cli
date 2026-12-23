@@ -309,6 +309,35 @@ test("the last line of a failed doctor does not promise a Next line", async (t) 
   assert.ok(r.stdout.endsWith("\nA check failed. Read each fail line. A Next line gives the step when the CLI knows one.\n"));
 });
 
+// An entry that runs a command
+
+test("doctor names the command of an entry with no URL, and never its token", async (t) => {
+  const box = sandbox(t);
+  const server = await fakeMcpServer(t);
+  const file = join(box.home, ".cursor", "mcp.json");
+  mkdirSync(dirname(file));
+  const local = { command: "npx", args: ["-y", "@taskade/mcp-server"] };
+  for (const [entry, end] of [
+    [{ ...local, env: { TASKADE_API_KEY: BAD } }, "(user, local package, token) runs npx -y @taskade/mcp-server."],
+    [local, "(user, local package) runs npx -y @taskade/mcp-server."],
+    [{ ...local, args: [...local.args, BAD, "--legacy"] }, "(user, local package) runs npx -y @taskade/mcp-server tskdp_… --legacy."],
+    // This bridge signs in with the browser.
+    [{ command: "npx", args: ["-y", "mcp-remote", server.url] }, `(user, local command) runs npx -y mcp-remote ${server.url}.`],
+  ]) {
+    writeFileSync(file, JSON.stringify({ mcpServers: { taskade: entry } }));
+    const text = await runCli(box, ["doctor"], { TASKADE_MCP_URL: server.url });
+    assert.ok(text.stdout.includes(`mcp.json ${end}\n`), text.stdout);
+    const json = await runCli(box, ["doctor", "--json"], { TASKADE_MCP_URL: server.url });
+    const check = JSON.parse(json.stdout).checks.find((c) => c.message.startsWith("Cursor: "));
+    assert.equal(check.status, "ok");
+    assert.ok(check.message.endsWith(`mcp.json ${end}`), check.message);
+    for (const r of [text, json]) {
+      assert.equal(r.code, 0, r.stdout + r.stderr);
+      assert.ok(!(r.stdout + r.stderr).includes(BAD), "no output holds the full token");
+    }
+  }
+});
+
 // A server that a plugin gives
 
 const PLUGIN = "taskade@taskade-skills";

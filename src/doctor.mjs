@@ -352,6 +352,19 @@ async function checkToken(url, token, add, version) {
   return names;
 }
 
+/** How an entry gets access, and what it points at or runs. The text holds no value of "env", which can be a token. */
+function describeEntry(entry) {
+  const target = entry.url || entry.serverUrl;
+  if (!target && entry.command && typeof entry.command === "string") {
+    const command = [entry.command].concat(entry.args ?? []).filter((part) => typeof part === "string").join(" ");
+    // Another command can be a bridge that signs in with the browser, for example mcp-remote.
+    const kind = command.includes("@taskade/mcp-server") ? "local package" : "local command";
+    return { access: entry.env?.TASKADE_API_KEY ? `${kind}, token` : kind, target: `runs ${command}` };
+  }
+  const usesToken = Boolean(entry.headers?.Authorization || entry.bearer_token_env_var);
+  return { access: usesToken ? "token" : "sign-in", target: `points at ${target || "no url"}` };
+}
+
 function checkClient(io, client, add, url) {
   if (!client.detect(io)) {
     add("clients", "skip", `${client.name}: not found on this machine.`);
@@ -376,14 +389,9 @@ function checkClient(io, client, add, url) {
   }
   if (found.length) {
     for (const p of found) {
-      const usesToken = Boolean(p.entry.headers?.Authorization || p.entry.bearer_token_env_var);
-      const target = p.entry.url || p.entry.serverUrl || "no url";
       const from = p.plugin ? `from the plugin ${p.plugin}` : `in ${tildify(io, p.file)}`;
-      add(
-        "clients",
-        "ok",
-        `${client.name}: taskade server ${from} (${p.label}${usesToken ? ", token" : ", sign-in"}) points at ${target}.`,
-      );
+      const { access, target } = describeEntry(p.entry);
+      add("clients", "ok", `${client.name}: taskade server ${from} (${p.label}, ${access}) ${target}.`);
     }
     return;
   }
