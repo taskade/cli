@@ -112,10 +112,11 @@ export function codexPlugin(
 export function gitFolders(box) {
   const root = realpathSync(box.cwd);
   const folders = { root, sub: join(root, "packages", "app"), worktree: join(realpathSync(box.root), "worktree") };
-  mkdirSync(join(root, ".git"));
   mkdirSync(folders.sub, { recursive: true });
-  // Git writes this file in a worktree, with forward slashes on each system.
-  write(join(folders.worktree, ".git"), `gitdir: ${root.replaceAll("\\", "/")}/.git/worktrees/worktree\n`);
+  // Git links a worktree and its main checkout with these two files, with forward slashes on each system.
+  const link = join(root, ".git", "worktrees", "worktree");
+  write(join(folders.worktree, ".git"), `gitdir: ${link.replaceAll("\\", "/")}\n`);
+  write(join(link, "gitdir"), `${join(folders.worktree, ".git").replaceAll("\\", "/")}\n`);
   return folders;
 }
 

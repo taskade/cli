@@ -7,7 +7,7 @@
 // The token check follows the Streamable HTTP transport:
 // https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http
 
-import { CLIENTS, RUN, TOKEN_PAGE, clientEntries, pluginServers, serverUrl } from "./clients.mjs";
+import { CLIENTS, RUN, TOKEN_PAGE, clientEntries, pluginServers, sameUrl, serverUrl } from "./clients.mjs";
 import { redact } from "./plug.mjs";
 import { getEnv, tildify } from "./system.mjs";
 
@@ -383,7 +383,7 @@ function checkClient(io, client, add, url) {
   const found = places.filter((p) => p.entry);
   const broken = places.filter((p) => p.error);
   // Claude Code drops the server of a plugin when an entry has the same URL.
-  if (!found.some((p) => p.entry.url === url)) found.push(...pluginServers(io, client.id, url));
+  if (!found.some((p) => sameUrl(p.entry.url, url))) found.push(...pluginServers(io, client.id, url));
   for (const p of broken) {
     add("clients", "fail", `${client.name}: ${tildify(io, p.file)}: ${p.error}.`, "Fix the file. The client cannot read it either.");
   }

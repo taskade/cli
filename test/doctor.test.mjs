@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -460,17 +460,17 @@ test("doctor counts the folders and the worktrees of a git repository as one Cla
   const local = "settings.local.json";
   // The install records, the user file, the other files, and the scope in the root, in the subfolder and in the worktree.
   for (const [installs, on, files, scopes] of [
-    // The local file of the main checkout works in each folder, and it overrides the local file of a subfolder.
-    [["user"], { user: true }, [[root, local, false]], [null, null, null]],
-    [["user"], {}, [[root, local, true]], ["local", "local", "local"]],
-    [["user"], { user: true }, [[root, local, true], [sub, local, false]], ["user", "user", "user"]],
+    // The local file of the main checkout works in each folder, but not on Windows. It overrides the local file of a subfolder.
+    [["user"], { user: true }, [[root, local, false]], WINDOWS ? [null, "user", "user"] : [null, null, null]],
+    [["user"], {}, [[root, local, true]], WINDOWS ? ["local", null, null] : ["local", "local", "local"]],
+    [["user"], { user: true }, [[root, local, true], [sub, local, false]], ["user", WINDOWS ? null : "user", "user"]],
     [["user"], { user: true }, [[sub, local, false]], ["user", null, "user"]],
     // The project file works only in its own folder.
     [["user"], { user: true }, [[root, "settings.json", false]], [null, "user", "user"]],
     [["project"], {}, [[root, "settings.json", true], [worktree, "settings.json", true]], ["project", null, "project"]],
     // An install for one folder works in the whole repository.
     [["project"], { user: true }, [], ["project", "project", "project"]],
-    [["local"], {}, [[root, local, true]], ["local", "local", "local"]],
+    [["local"], {}, [[root, local, true]], WINDOWS ? ["local", null, null] : ["local", "local", "local"]],
   ]) {
     for (const folder of [root, sub, worktree]) rmSync(join(folder, ".claude"), { recursive: true, force: true });
     claudePlugin(box, { url: server.url, installs, on });
@@ -479,6 +479,50 @@ test("doctor counts the folders and the worktrees of a git repository as one Cla
       await checkPlugin({ ...box, cwd }, server, "Claude Code", scopes[i], JSON.stringify([installs, on, files, i]));
     }
   }
+});
+
+test("doctor counts a submodule of a worktree and a copy of a worktree as projects of their own", async (t) => {
+  const box = sandbox(t);
+  const server = await fakeMcpServer(t);
+  fakeCommand(box, "claude");
+  const { root, worktree } = gitFolders(box);
+  const submodule = join(worktree, "module");
+  const copy = join(realpathSync(box.root), "copy");
+  mkdirSync(submodule);
+  writeFileSync(join(submodule, ".git"), `gitdir: ${root.replaceAll("\\", "/")}/.git/worktrees/worktree/modules/module\n`);
+  cpSync(worktree, copy, { recursive: true });
+  claudePlugin(box, { url: server.url });
+  writeFileSync(join(box.home, ".claude.json"), JSON.stringify({ projects: { [root.replaceAll("\\", "/")]: { disabledMcpServers: ["plugin:taskade:taskade"] } } }));
+  for (const [cwd, scope] of [[root, null], [worktree, null], [submodule, "user"], [copy, "user"]]) {
+    await checkPlugin({ ...box, cwd }, server, "Claude Code", scope, cwd);
+  }
+});
+
+test("doctor knows a Claude Code project whose folder name has another Unicode form", async (t) => {
+  const box = sandbox(t);
+  const server = await fakeMcpServer(t);
+  fakeCommand(box, "claude");
+  // An e and an accent on disk, and one letter in the files of Claude Code.
+  const cwd = join(realpathSync(box.root), "Cre\u0301ations");
+  mkdirSync(cwd);
+  const files = claudePlugin({ ...box, cwd }, { url: server.url, installs: ["project"], on: { user: true } });
+  editJson(files.installed, (s) => (s.plugins[PLUGIN][0].projectPath = cwd.normalize("NFC")));
+  await checkPlugin({ ...box, cwd }, server, "Claude Code", "project");
+  const key = cwd.normalize("NFC").replaceAll("\\", "/");
+  writeFileSync(join(box.home, ".claude.json"), JSON.stringify({ projects: { [key]: { disabledMcpServers: ["plugin:taskade:taskade"] } } }));
+  await checkPlugin({ ...box, cwd }, server, "Claude Code", null);
+});
+
+test("doctor reads no local file of Claude Code in the home folder when that folder is a git repository", async (t) => {
+  const box = sandbox(t);
+  const server = await fakeMcpServer(t);
+  fakeCommand(box, "claude");
+  const cwd = join(box.home, "app");
+  mkdirSync(join(box.home, ".git"));
+  mkdirSync(cwd);
+  claudePlugin(box, { url: server.url });
+  writeFileSync(join(box.home, ".claude", "settings.local.json"), JSON.stringify({ enabledPlugins: { [PLUGIN]: false } }));
+  await checkPlugin({ ...box, cwd }, server, "Claude Code", "user");
 });
 
 test("doctor names no server of a Claude Code plugin that the user turned off for the project", async (t) => {
@@ -565,6 +609,35 @@ test("doctor names no Codex plugin that is off, not installed, or for another se
   }
 });
 
+test("doctor names the first of two Codex plugins that use one server name", async (t) => {
+  const box = sandbox(t);
+  const server = await fakeMcpServer(t);
+  fakeCommand(box, "codex");
+  const first = '[plugins."taskade@taskade"]\n';
+  for (const [config, plugin] of [
+    [`${TABLE}\n${first}`, "taskade@taskade"],
+    [`${TABLE}\n${first}enabled = false\n`, PLUGIN],
+    // The first plugin holds the name, also when its own server is off.
+    [`${TABLE}\n${first}\n[plugins."taskade@taskade".mcp_servers.taskade]\nenabled = false\n`, null],
+    [`${TABLE}\n${first}\n${POLICY}enabled = false\n`, "taskade@taskade"],
+  ]) {
+    codexPlugin(box, { url: server.url, id: "taskade@taskade", config });
+    codexPlugin(box, { url: server.url, config });
+    assert.deepEqual(await clientLines(box, server, "Codex"), plugin ? [pluginLine("Codex", server, "user", plugin)] : NOT_FOUND.Codex, config);
+  }
+});
+
+test("doctor follows the project file of a trusted Codex project with brackets in its name", async (t) => {
+  const box = sandbox(t);
+  const server = await fakeMcpServer(t);
+  fakeCommand(box, "codex");
+  const cwd = join(realpathSync(box.root), "app [1]");
+  mkdirSync(join(cwd, ".codex"), { recursive: true });
+  writeFileSync(join(cwd, ".codex", "config.toml"), `${TABLE}enabled = false\n`);
+  codexPlugin(box, { url: server.url, config: `${TABLE}\n[projects.'${cwd}']\ntrust_level = "trusted"\n` });
+  await checkPlugin({ ...box, cwd }, server, "Codex", null);
+});
+
 test("versions sort in the order of Codex", () => {
   const semver = [
     ...["0.9.1", "0.10.4", "1.0.0-1", "1.0.0--a", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-alpha-x", "1.0.0-beta"],
@@ -645,7 +718,7 @@ test("doctor names the servers that a client loads when it has an entry and a pl
   const { config } = codexPlugin(box, { url: server.url });
   const table = readFileSync(config, "utf8");
   // Claude Code drops the plugin server only for an entry with the same URL. Codex drops it for each entry with the name taskade.
-  for (const [url, dropped] of [[server.url, true], ["https://old.example.com/mcp", false]]) {
+  for (const [url, dropped] of [[server.url, true], [`${server.url}/`, true], ["https://old.example.com/mcp", false]]) {
     writeFileSync(join(box.home, ".claude.json"), JSON.stringify({ mcpServers: { taskade: { type: "http", url } } }));
     writeFileSync(config, `${table}\n[mcp_servers.taskade]\nurl = "${url}"\n`);
     const claude = await clientLines(box, server, "Claude Code");

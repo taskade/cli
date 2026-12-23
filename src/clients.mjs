@@ -2,7 +2,7 @@
 // and where each one keeps its MCP servers. Each client cites the public
 // documentation that shows its config shape and file location.
 
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { readConfig } from "./config-file.mjs";
 import { exists, getEnv, homeDir, which } from "./system.mjs";
@@ -148,30 +148,52 @@ function jsonEntry(file, key) {
   return { file, entry: config.data[key]?.[SERVER_NAME] };
 }
 
+/** The text of a file, or "" when it is missing or not a file. */
+function readText(file) {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+/** One form of a path for a comparison. A folder name with an accent can have two Unicode forms. */
+function samePath(a, b) {
+  return a.normalize("NFC") === b.normalize("NFC");
+}
+
 /**
  * The folders from the root of the git checkout down to `dir`, and the root of the main checkout.
- * In a worktree, .git is a file that names the main checkout. With no git, `dir` stands alone.
+ * In a worktree, .git is a file that names a folder in the .git folder of the main checkout, and that folder
+ * names the worktree. With no git, `dir` stands alone.
  */
 function checkout(dir) {
   const folders = [];
   for (let at = dir; at !== dirname(at); at = dirname(at)) {
     folders.unshift(at);
-    if (!exists(join(at, ".git"))) continue;
-    let link = "";
-    try {
-      link = readFileSync(join(at, ".git"), "utf8");
-    } catch {
-      // .git is a folder, so this is the main checkout.
-    }
-    const worktree = /^gitdir: (.+)[\\/]\.git[\\/]worktrees[\\/]/.exec(link);
-    return { folders, main: worktree ? resolve(at, worktree[1]) : at };
+    const git = join(at, ".git");
+    if (!exists(git)) continue;
+    const [, link, main] = /^gitdir: ((.+)[\\/]\.git[\\/]worktrees[\\/][^\\/]+?)\s*$/.exec(readText(git)) || [];
+    const isWorktree = link && samePath(resolve(at, link, readText(resolve(at, link, "gitdir")).trim()), git);
+    return { folders, main: isWorktree ? resolve(at, main) : at };
   }
   return { folders: [dir], main: dir };
+}
+
+/** Compare two server URLs without a slash at the end. */
+export function sameUrl(a, b) {
+  return typeof a === "string" && typeof b === "string" && a.replace(/\/$/, "") === b.replace(/\/$/, "");
+}
+
+/** The servers in the server file of a plugin, by name. */
+function serversOf(file) {
+  return readConfig(file, "mcpServers").data?.mcpServers || {};
 }
 
 /**
  * The installed plugins of Claude Code that are on in this folder. `scope` gives the scope in which a server works, or null.
  * Settings files, install records and scopes: https://code.claude.com/docs/en/plugins/loading
+ * The local file of a git repository: https://code.claude.com/docs/en/settings
  * `claude plugin list --json` is not used: it starts Claude Code, which can write to its config,
  * and it also reports a plugin that is installed only for another folder.
  */
@@ -182,23 +204,26 @@ function claudePlugins(io) {
   const root = resolve(io.cwd, cache || join(dir, "plugins"));
   // The folders and the worktrees of one repository are one project.
   const project = checkout(io.cwd).main;
+  // They share the local file of the main checkout, but not on Windows, and not when that is the home folder.
+  const home = exists(homeDir(io)) ? realpathSync(homeDir(io)) : homeDir(io);
+  const shared = io.platform !== "win32" && !samePath(project, home);
   // A later file overrides an earlier one, plugin by plugin.
   const settings = [
     ["user", join(dir, "settings.json")],
     ["project", join(io.cwd, ".claude", "settings.json")],
     ["local", join(io.cwd, ".claude", "settings.local.json")],
-    ["local", join(project, ".claude", "settings.local.json")],
+    ["local", join(shared ? project : io.cwd, ".claude", "settings.local.json")],
   ].map(([label, file]) => ({ label, plugins: readConfig(file, "enabledPlugins").data?.enabledPlugins || {} }));
   const enabled = Object.assign({}, ...settings.map((s) => s.plugins));
   const installed = readConfig(join(root, "installed_plugins.json"), "plugins").data?.plugins || {};
   // The servers that the user turned off for this project with /mcp. On Windows, the key has forward slashes.
-  const projectKey = io.platform === "win32" ? project.replaceAll("\\", "/") : project;
+  const projectKey = (io.platform === "win32" ? project.replaceAll("\\", "/") : project).normalize("NFC");
   const off = [].concat(readConfig(claudeUserFile(io), "projects").data?.projects?.[projectKey]?.disabledMcpServers);
   const plugins = [];
   for (const id of Object.keys(enabled).filter((key) => enabled[key] === true)) {
     const installs = [installed[id]].flat().filter((i) => typeof i?.installPath === "string");
     // An install with a projectPath works only in that project.
-    const install = installs.find((i) => !i.projectPath) || installs.find((i) => checkout(String(i.projectPath)).main === project);
+    const install = installs.find((i) => !i.projectPath) || installs.find((i) => samePath(checkout(String(i.projectPath)).main, project));
     if (!install) continue;
     // "user" means all projects: the install has no projectPath, and the user file turns the plugin on.
     const label = install.projectPath ? install.scope || "project" : settings.find((s) => s.plugins[id] === true).label;
@@ -213,19 +238,13 @@ function claudePlugins(io) {
  * Reads only the tables and the `key = value` lines with a string, `true` or `false`.
  */
 function addToml(config, file) {
-  let text;
-  try {
-    text = readFileSync(file, "utf8");
-  } catch {
-    return config;
-  }
   const keys = (path) => [...path.matchAll(/"([^"]*)"|'([^']*)'|([\w-]+)/g)].map((m) => m[1]?.replaceAll("\\\\", "\\") ?? m[2] ?? m[3]);
   // An object with no prototype, so that a file can use each name as a key.
   const open = (from, path) => path.reduce((table, key) => (table[key] = typeof table[key] === "object" ? table[key] : Object.create(null)), from);
   let table = config;
   // A string of many lines can hold a line that looks like a table.
-  for (const line of text.replace(/"""[\s\S]*?"""|'''[\s\S]*?'''/g, '""').split(/\r?\n/)) {
-    const [, header, key, value] = /^\s*(?:\[([^[\]]+)\]|([^=[\]#]+?)\s*=\s*(true|false|"[^"]*"|'[^']*')\s*(?:#.*)?$)/.exec(line) || [];
+  for (const line of readText(file).replace(/"""[\s\S]*?"""|'''[\s\S]*?'''/g, '""').split(/\r?\n/)) {
+    const [, header, key, value] = /^\s*(?:\[((?:"[^"]*"|'[^']*'|[^[\]"'])+)\]|([^=[\]#]+?)\s*=\s*(true|false|"[^"]*"|'[^']*')\s*(?:#.*)?$)/.exec(line) || [];
     if (header) table = open(config, keys(header));
     else if (/^\s*\[/.test(line)) table = Object.create(null);
     else if (key) {
@@ -287,19 +306,22 @@ function codexPlugins(io) {
     return Boolean(plugin) && config.features?.plugins !== false && plugin.enabled !== false && plugin.mcp_servers?.[server]?.enabled !== false;
   };
   const plugins = [];
-  for (const id of Object.keys(here.plugins || {})) {
+  const owners = new Map();
+  for (const id of Object.keys(here.plugins || {}).sort()) {
     const [name, marketplace] = id.split("@");
     const root = marketplace && codexPluginRoot(join(dirname(file), "plugins", "cache", marketplace, name));
     if (!root) continue;
     // Codex reads mcp.json of a plugin in the Agent Plugins format, and .mcp.json of each other plugin.
     const schema = readConfig(join(root, "plugin.json")).data?.$schema;
-    const servers = /^https:\/\/agent-plugins\.org\/schemas\//.test(schema) ? "mcp.json" : ".mcp.json";
+    const servers = join(root, /^https:\/\/agent-plugins\.org\/schemas\//.test(schema) ? "mcp.json" : ".mcp.json");
+    // Two plugins can use one server name. The first plugin that is on holds it, also when its own server is off.
+    if (isOn(here, id)) for (const server of Object.keys(serversOf(servers))) if (!owners.has(server)) owners.set(server, id);
     const scope = (server) => {
       // An entry with the same name hides the server of the plugin.
-      if (here.mcp_servers?.[server] || !isOn(here, id, server)) return null;
+      if (here.mcp_servers?.[server] || owners.get(server) !== id || !isOn(here, id, server)) return null;
       return isOn(user, id, server) ? "user" : "project";
     };
-    plugins.push({ plugin: id, file: join(root, servers), scope });
+    plugins.push({ plugin: id, file: servers, scope });
   }
   return plugins;
 }
@@ -312,10 +334,8 @@ function codexPlugins(io) {
 export function pluginServers(io, clientId, url) {
   const find = { "claude-code": claudePlugins, codex: codexPlugins }[clientId];
   if (!find || !url) return [];
-  const bare = (value) => value.replace(/\/$/, "");
   return find(io).flatMap(({ plugin, file, scope }) => {
-    const servers = Object.entries(readConfig(file, "mcpServers").data?.mcpServers || {});
-    const found = servers.find(([name, s]) => typeof s?.url === "string" && bare(s.url) === bare(url) && scope(name));
+    const found = Object.entries(serversOf(file)).find(([name, server]) => sameUrl(server?.url, url) && scope(name));
     return found ? [{ plugin, label: scope(found[0]), entry: found[1] }] : [];
   });
 }

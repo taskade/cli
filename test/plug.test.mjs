@@ -525,7 +525,8 @@ test("claude-code adds an entry in a folder where the repository or the user tur
   const { root, sub } = gitFolders(box);
   claudePlugin(box, { url: SERVER, on: { user: true, local: false } });
   const inSub = { ...box, cwd: sub };
-  assert.equal((await plugJson(inSub, ["claude-code"])).action, "preview", "the local file of the repository");
+  // On Windows, a subfolder does not use the local file of the repository.
+  assert.equal((await plugJson(inSub, ["claude-code"])).action, POSIX ? "preview" : "already_connected", "the local file of the repository");
   claudePlugin(box, { url: SERVER });
   assert.equal((await plugJson(inSub, ["claude-code"])).action, "already_connected");
   writeJson(join(box.home, ".claude.json"), { projects: { [root.replaceAll("\\", "/")]: { disabledMcpServers: ["plugin:taskade:taskade"] } } });
@@ -651,9 +652,12 @@ test("codex adds an entry when the plugin does not give the server, or only in t
     [`${table}enabled = false\n`, ""],
     [`${table}\n[plugins."taskade@taskade-skills".mcp_servers.taskade]\nenabled = false\n`, ""],
     [`${table}\n[features]\nplugins = false\n`, ""],
+    // Another plugin holds the server name, and its server is off.
+    [`${table}\n[plugins."taskade@taskade"]\n\n[plugins."taskade@taskade".mcp_servers.taskade]\nenabled = false\n`, ""],
     [trust, table],
     [table + trust, '[mcp_servers.taskade]\nurl = "https://old.example.com/mcp"\n'],
   ]) {
+    codexPlugin(box, { url: SERVER, id: "taskade@taskade", config });
     codexPlugin(box, { url: SERVER, config });
     writeFileSync(join(root, ".codex", "config.toml"), project);
     assert.equal((await plugJson(box, ["codex"])).action, "preview", JSON.stringify([config, project]));
