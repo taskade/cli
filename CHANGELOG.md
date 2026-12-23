@@ -7,6 +7,13 @@
 - `plug claude-desktop` prints a Claude link that opens the connector form with the Taskade URL filled in. The 3 steps stay below it as the second path. In a terminal and with `--yes`, it copies the link in place of the URL. With `--json`, the new key `link` holds the link, and `copied` refers to it. (#24)
 - The README says in its first sentence what the CLI does, and it answers common questions. The npm description starts with "Official Taskade CLI", the homepage is the MCP page of the Taskade docs, and the package has the keyword `claude-desktop`. (#25)
 
+### Fixed
+
+- `doctor` sees a Taskade server that a Claude Code or Codex plugin gives. It said "no taskade server found" and offered `plug`. (#21)
+- `plug claude-code` and `plug codex` say "Already connected" when a plugin gives the server in all projects. With `--json`, `plugin` holds the id of the plugin. With `--token` or `--project`, they still add an entry. (#21)
+- `plug cursor` treats an entry with `"type": "http"` as equal to the entry that it writes. It called that entry different and offered to replace it. (#21)
+- `doctor` names the command of a `taskade` entry with no URL, for example an old entry of the local package `@taskade/mcp-server`. It said that the entry uses the sign-in and points at "no url". (#21)
+
 ## 0.3.0
 
 ### Added
