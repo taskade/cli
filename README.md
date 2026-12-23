@@ -50,7 +50,7 @@ npx @taskade/cli plug vscode
 npx @taskade/cli plug claude-desktop
 ```
 
-Each command shows the change first. In a terminal, it asks for a "y" before it changes anything. On a pipe or in CI, it only prints. `connect` is an alias of `plug`, and `claude` is an alias of `claude-code`.
+Each command shows the change first. In a terminal, it asks for a "y" before it changes anything. On a pipe or in CI, it only prints. After a change, it prints one prompt to try. `connect` is an alias of `plug`, `claude` is an alias of `claude-code`, and `code` is an alias of `vscode`.
 
 | Client | What the CLI does | What changes on your machine |
 | --- | --- | --- |
@@ -81,6 +81,56 @@ Run `plug` with no client name to see which clients are on your machine.
 | `--print` | Show the command or the config block. Change nothing. This is the default on a pipe or in CI. |
 | `--project` | Write the project file of the current folder, not the user file (Claude Code, Grok Build, VS Code). |
 | `--token` | Use a personal access token in place of the browser sign-in. See below. |
+| `--json` | Print one JSON object in place of the text, for an agent or a script. Ask no question. Change nothing without `--yes`. See below. |
+
+### Read the result: `plug --json`
+
+`--json` prints one JSON object on stdout and nothing else. The output of a client command goes to stderr.
+
+```bash
+npx -y @taskade/cli plug cursor --yes --json
+```
+
+```json
+{
+  "ok": true,
+  "client": "cursor",
+  "action": "applied",
+  "changed": true,
+  "file": "/home/you/.cursor/mcp.json",
+  "block": {
+    "mcpServers": {
+      "taskade": {
+        "url": "https://www.taskade.com/mcp"
+      }
+    }
+  },
+  "backup": "/home/you/.cursor/mcp.json.bak-20261222T101500Z",
+  "next": "Open Cursor Settings, then MCP. Find taskade and sign in when Cursor asks.",
+  "firstPrompt": "Show me what is in my Taskade workspace and what you can do for me."
+}
+```
+
+`action` tells you what happened:
+
+| `action` | What happened | Exit code |
+| --- | --- | --- |
+| `listed` | You gave no client name. `clients` holds each client with its `id`, its `name` and `found`. | 0 |
+| `preview` | Nothing changed. `commands` or `block` is the change. Run `apply` to make it. | 0 |
+| `applied` | The CLI wrote the file, or the client command ended with no error. `next` is the next step of the user. | 0 |
+| `already_connected` | The client already has an equal `taskade` entry. The CLI cannot see if the user signed in. | 0 |
+| `command_missing` | The command of the client is not on your PATH. Do the `next` step, then run `apply`. | 0 |
+| `manual` | The CLI cannot add the server to Claude Desktop. Do the `steps` in the app. | 0 |
+| `failed` | `error` tells you why. A wrong argument gives `failed` too. | 1 |
+
+- Only `applied` and `already_connected` mean that the client has the server. Exit code 0 alone does not.
+- `changed` is true when a config changed. With `failed`, it means that a part of the change is in place, for example a server with no sign-in.
+- `replaces` is true when the change replaces a different `taskade` entry.
+- `file` and `backup` are absolute paths.
+- For `vscode` without `--project`, the CLI cannot read the user profile. Thus the object has no `file`, a repeated run gives `applied` again, and `changed` stays false when the `code` command fails.
+- `copied` tells you if the URL is in the clipboard. Only `claude-desktop` with `--yes` has it.
+- `warning` tells you which file or profile will hold your token. `commands` and `block` show only the start of the token, so run `apply` and do not copy them.
+- A later version can add keys and `action` values. It does not rename the ones on this page. The text in `error`, `next`, `steps` and `warning` can change.
 
 ### A machine with no browser: `--token`
 
@@ -136,6 +186,7 @@ The exit code is 0 when every check passes and 1 when a check fails. `doctor` se
 | --- | --- |
 | `TASKADE_TOKEN` | A personal access token. `plug` reads it only with `--token`. `doctor` uses it for the token check. |
 | `TASKADE_MCP_URL` | Another server URL, for tests. It must use `https://`, except for `localhost` and `127.0.0.1`. |
+| `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | The config folder of Claude Code and of Codex, when you moved it. |
 
 ## Other commands
 

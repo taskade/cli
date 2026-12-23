@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { test } from "node:test";
 import { calls, downUrl, fakeCommand, runCli, runInTerminal, sandbox } from "./helpers.mjs";
 
@@ -552,4 +552,467 @@ test("claude-desktop says so when no clipboard command exists", async (t) => {
   const r = await runInTerminal(box, ["plug", "claude-desktop"]);
   assert.equal(r.code, 0);
   assert.match(r.stdout, /No clipboard command found/);
+});
+
+// The first prompt
+
+const PROMPT = "Show me what is in my Taskade workspace and what you can do for me.";
+const SKILLS = "npx skills add taskade/skills";
+
+test("README.md gives the same first prompt as the CLI", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  assert.ok(readme.includes(`\n${PROMPT}\n`) && readme.includes(`"firstPrompt": "${PROMPT}"`));
+});
+
+test("an applied change ends with a first prompt and the skills line", async (t) => {
+  for (const [client, command] of [["claude-code", "claude"], ["codex", "codex"], ["vscode", "code"], ["cursor", null]]) {
+    const box = sandbox(t);
+    if (command) fakeCommand(box, command);
+    const r = await runCli(box, ["plug", client, "--yes"]);
+    assert.equal(r.code, 0, r.stderr);
+    const end = `Then try this prompt in your agent:\n  ${PROMPT}\nTo add the Taskade skills too, run: ${SKILLS}\n`;
+    assert.ok(r.stdout.endsWith(end), client);
+  }
+});
+
+test("claude-desktop gives the first prompt after the steps, and no skills line", async (t) => {
+  const box = sandbox(t);
+  const r = await runInTerminal(box, ["plug", "claude-desktop"]);
+  assert.equal(r.code, 0);
+  assert.ok(r.stdout.endsWith(`Then try this prompt in your agent:\n  ${PROMPT}\n`));
+  assert.ok(!r.stdout.includes(SKILLS), "the skills command has no target for Claude Desktop");
+});
+
+test("print mode, an equal entry, a no, and a failure give no first prompt", async (t) => {
+  const print = sandbox(t);
+  for (const name of ["claude", "codex", "code"]) fakeCommand(print, name);
+  const runs = [];
+  for (const client of ["claude-code", "codex", "cursor", "vscode", "claude-desktop"]) {
+    runs.push(await runCli(print, ["plug", client, "--print"]));
+  }
+  runs.push(await runInTerminal(print, ["plug", "cursor"], { answer: false }));
+  runs.push(await runCli(print, ["plug", "claude-code", "--yes"], { FAKE_CLAUDE_EXIT: "3" }));
+
+  const equal = sandbox(t);
+  writeJson(cursorFile(equal), { mcpServers: { taskade: { url: SERVER } } });
+  runs.push(await runCli(equal, ["plug", "cursor", "--yes"]));
+
+  for (const r of runs) assert.ok(!r.stdout.includes(PROMPT) && !r.stdout.includes(SKILLS), r.stdout);
+});
+
+// --json
+
+const ACTIONS = ["listed", "preview", "applied", "already_connected", "command_missing", "manual", "failed"];
+
+/** Check the rules of every result, and return the object. `r` is the run of `plug ... --json`. */
+function resultOf(r) {
+  const result = JSON.parse(r.stdout);
+  assert.equal(r.stdout, JSON.stringify(result, null, 2) + "\n", "stdout holds one object and nothing else");
+  assert.deepEqual(Object.keys(result).slice(0, 4), ["ok", "client", "action", "changed"]);
+  assert.ok(ACTIONS.includes(result.action), result.action);
+  assert.equal(result.ok, result.action !== "failed");
+  assert.equal(r.code, result.ok ? 0 : 1);
+  assert.equal(typeof result.error, result.ok ? "undefined" : "string");
+  noTokenIn(r);
+  return result;
+}
+
+async function plugJson(box, args, extraEnv) {
+  return resultOf(await runCli(box, ["plug", ...args, "--json"], extraEnv));
+}
+
+test("--json with no client: listed", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "claude");
+  const result = await plugJson(box, []);
+  assert.equal(result.action, "listed");
+  assert.equal(result.client, null);
+  assert.equal(result.changed, false);
+  assert.deepEqual(
+    result.clients.map((c) => [c.id, c.found]),
+    [
+      ["claude-code", true],
+      ["claude-desktop", false],
+      ["cursor", false],
+      ["codex", false],
+      ["vscode", false],
+    ],
+  );
+});
+
+test("--json with no --yes: preview, for each client", async (t) => {
+  const box = sandbox(t);
+  for (const name of ["claude", "codex", "code"]) fakeCommand(box, name);
+  const add = `claude mcp add --transport http --scope user taskade ${SERVER}`;
+  const cases = [
+    ["claude", { client: "claude-code", file: join(box.home, ".claude.json"), commands: [add] }],
+    [
+      "codex",
+      {
+        client: "codex",
+        file: join(box.home, ".codex", "config.toml"),
+        commands: [`codex mcp add taskade --url ${SERVER}`, "codex mcp login taskade"],
+      },
+    ],
+    ["vscode", { client: "vscode", commands: [`code --add-mcp '{"name":"taskade","type":"http","url":"${SERVER}"}'`] }],
+    ["cursor", { client: "cursor", file: cursorFile(box), block: { mcpServers: { taskade: { url: SERVER } } } }],
+  ];
+  for (const [client, expected] of cases) {
+    const apply = `npx -y @taskade/cli plug ${expected.client} --yes --json`;
+    const want = { ok: true, action: "preview", changed: false, ...expected, apply };
+    assert.deepEqual(await plugJson(box, [client]), want);
+    assert.deepEqual(await plugJson(box, [client, "--print"]), want, "--print changes nothing in the result");
+  }
+  const project = await plugJson(box, ["vscode", "--project"]);
+  // The current folder can be a symbolic link, so compare only the end of the path.
+  assert.ok(isAbsolute(project.file) && project.file.endsWith(join("work", ".vscode", "mcp.json")), project.file);
+  assert.deepEqual(project.block, { servers: { taskade: { type: "http", url: SERVER } } });
+  assert.equal(project.apply, "npx -y @taskade/cli plug vscode --project --yes --json");
+  for (const name of ["claude", "codex", "code"]) assert.deepEqual(calls(box, name), []);
+  assert.throws(() => statSync(cursorFile(box)));
+});
+
+test("--json asks no question in a terminal", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "claude");
+  for (const client of ["claude-code", "cursor", "claude-desktop"]) {
+    const r = await runInTerminal(box, ["plug", client, "--json"], { answer: true });
+    assert.deepEqual(r.questions, []);
+    assert.equal(r.stderr, "");
+    assert.equal(resultOf(r).changed, false);
+  }
+  assert.deepEqual(calls(box, "claude"), []);
+  assert.throws(() => statSync(cursorFile(box)));
+});
+
+test("--json --yes: applied, for each client", async (t) => {
+  for (const [client, command, next] of [
+    ["claude-code", "claude", "Start Claude Code, type /mcp, select taskade, and sign in."],
+    ["codex", "codex", "Start Codex and type /mcp to see the taskade server."],
+    ["vscode", "code", "In VS Code, run MCP: List Servers, start taskade, and sign in when VS Code asks."],
+    ["cursor", null, "Open Cursor Settings, then MCP. Find taskade and sign in when Cursor asks."],
+  ]) {
+    const box = sandbox(t);
+    if (command) fakeCommand(box, command);
+    const result = await plugJson(box, [client, "--yes"]);
+    assert.equal(result.action, "applied", client);
+    assert.equal(result.changed, true);
+    assert.equal(result.next, next);
+    assert.equal(result.firstPrompt, PROMPT);
+    assert.equal(result.backup, undefined, "a new file has no backup");
+    if (command) assert.ok(calls(box, command).length > 0);
+    else assert.deepEqual(JSON.parse(readFileSync(result.file, "utf8")), result.block);
+  }
+});
+
+test("--json --yes: file and backup are absolute paths, and replaces tells that an entry goes", async (t) => {
+  const box = sandbox(t);
+  const old = JSON.stringify({ mcpServers: { taskade: { url: "https://old.example.com/mcp" } } });
+  writeJson(cursorFile(box), null, old);
+  const preview = await plugJson(box, ["cursor"]);
+  assert.equal(preview.replaces, true);
+  assert.ok(!JSON.stringify(preview).includes("old.example.com"), "the result does not copy the current entry");
+  assert.equal(readFileSync(cursorFile(box), "utf8"), old);
+  const result = await plugJson(box, ["cursor", "--yes"]);
+  assert.equal(result.replaces, true);
+  assert.equal(result.file, cursorFile(box));
+  assert.equal(readFileSync(result.backup, "utf8"), old);
+  assert.equal((await plugJson(box, ["cursor", "--yes"])).action, "already_connected");
+});
+
+test("--json with a different entry of a client command: replaces is true, and commands holds each command", async (t) => {
+  const box = sandbox(t);
+  for (const name of ["claude", "codex"]) fakeCommand(box, name);
+  const old = "https://old.example.com/mcp";
+  writeJson(join(box.home, ".claude.json"), { mcpServers: { taskade: { type: "http", url: old } } });
+  writeJson(join(box.home, ".codex", "config.toml"), null, `[mcp_servers.taskade]\nurl = "${old}"\n`);
+  const claude = await plugJson(box, ["claude-code"]);
+  assert.equal(claude.replaces, true);
+  assert.deepEqual(claude.commands, [
+    "claude mcp remove --scope user taskade",
+    `claude mcp add --transport http --scope user taskade ${SERVER}`,
+  ]);
+  const codex = await plugJson(box, ["codex"]);
+  assert.equal(codex.replaces, true);
+  assert.deepEqual(codex.commands, [`codex mcp add taskade --url ${SERVER}`, "codex mcp login taskade"]);
+});
+
+test("--json with an equal entry: already_connected, with the sign-in step", async (t) => {
+  const box = sandbox(t);
+  writeJson(cursorFile(box), { mcpServers: { taskade: { url: SERVER } } });
+  writeJson(join(box.home, ".claude.json"), { mcpServers: { taskade: { type: "http", url: SERVER } } });
+  writeJson(join(box.home, ".codex", "config.toml"), null, `[mcp_servers.taskade]\nurl = "${SERVER}"\n`);
+  for (const [client, next] of [
+    ["claude-code", /^To sign in again: start Claude Code/],
+    ["codex", /codex mcp login taskade$/],
+    ["cursor", /^To sign in again: open Cursor Settings/],
+  ]) {
+    const result = await plugJson(box, [client, "--yes"]);
+    assert.equal(result.action, "already_connected", client);
+    assert.equal(result.changed, false);
+    assert.match(result.next, next);
+    assert.equal(result.commands, undefined);
+    assert.equal(result.firstPrompt, undefined);
+  }
+  assert.deepEqual(backups(cursorFile(box)), []);
+});
+
+test("--json with no client command on PATH: command_missing, exit 0", async (t) => {
+  const box = sandbox(t);
+  for (const [client, next] of [
+    ["claude-code", /code\.claude\.com\/docs\/en\/setup/],
+    ["codex", /npm install -g @openai\/codex/],
+    ["vscode", /command-line\), or add --project/],
+  ]) {
+    const result = await plugJson(box, [client, "--yes"]);
+    assert.equal(result.action, "command_missing", client);
+    assert.equal(result.changed, false);
+    assert.match(result.next, next);
+    assert.ok(result.commands.length > 0);
+    assert.equal(result.apply, `npx -y @taskade/cli plug ${client} --yes --json`);
+  }
+});
+
+test("--json claude-desktop: manual, with the steps", async (t) => {
+  const box = sandbox(t);
+  const result = await plugJson(box, ["claude-desktop"]);
+  assert.equal(result.action, "manual");
+  assert.equal(result.changed, false);
+  assert.equal(result.steps.length, 3);
+  assert.ok(result.steps[1].includes(SERVER));
+  assert.ok(result.steps.every((step) => !step.includes("\n")));
+  assert.equal(result.firstPrompt, PROMPT);
+  assert.equal(result.copied, undefined, "with no --yes, the clipboard does not change");
+  assert.equal((await plugJson(box, ["claude-desktop", "--yes"])).copied, false, "no clipboard command");
+
+  const tool = { darwin: "pbcopy", win32: "clip" }[process.platform] || "xclip";
+  fakeCommand(box, tool);
+  const copied = await plugJson(box, ["claude-desktop", "--yes"], { [`FAKE_${tool.toUpperCase()}_STDIN`]: "1" });
+  assert.equal(copied.copied, true);
+  assert.equal(copied.changed, false);
+  assert.equal(calls(box, tool)[0].input, SERVER);
+});
+
+test("--json: failed, with the text of stderr and no output on stderr", async (t) => {
+  const box = sandbox(t);
+  writeJson(cursorFile(box), null, "{ // a comment\n}");
+  for (const [args, error, client] of [
+    [["notepad"], /^Unknown client: notepad\nKnown clients: claude-code/, null],
+    [["codex", "--project"], /^Codex has no --project option/, "codex"],
+    [["claude-desktop", "--project"], /no project file/, "claude-desktop"],
+    [["cursor", "--token"], /TASKADE_TOKEN is not set/, "cursor"],
+  ]) {
+    const r = await runCli(box, ["plug", ...args, "--json"]);
+    const result = resultOf(r);
+    assert.match(result.error, error);
+    assert.equal(result.client, client);
+    assert.equal(result.changed, false);
+    assert.equal(r.stderr, "");
+    const text = await runCli(box, ["plug", ...args]);
+    assert.equal(text.stderr, result.error + "\n");
+  }
+  const invalid = await plugJson(box, ["cursor", "--yes"]);
+  assert.match(invalid.error, /not valid JSON .*\. Nothing changed\.$/);
+  assert.deepEqual(invalid.block, { mcpServers: { taskade: { url: SERVER } } });
+  assert.match(invalid.next, /by hand/);
+  const url = await plugJson(box, ["cursor"], { TASKADE_MCP_URL: "http://example.com/mcp" });
+  assert.match(url.error, /must use https/);
+});
+
+test("--json: the output of a client command goes to stderr", async (t) => {
+  const box = sandbox(t);
+  for (const name of ["claude", "codex", "code"]) fakeCommand(box, name);
+  for (const [client, name] of [["claude-code", "CLAUDE"], ["codex", "CODEX"], ["vscode", "CODE"]]) {
+    const r = await runCli(box, ["plug", client, "--yes", "--json"], { [`FAKE_${name}_STDOUT`]: `line of ${name}` });
+    assert.equal(resultOf(r).action, "applied");
+    assert.match(r.stderr, new RegExp(`^line of ${name}\\r?\\n`), "the user can still read it");
+  }
+});
+
+test("a failed add after a removed entry says so, and changed is true", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "claude");
+  writeJson(join(box.home, ".claude.json"), { mcpServers: { taskade: { type: "http", url: "https://old.example.com" } } });
+  const env = { FAKE_CLAUDE_EXIT: "3", FAKE_CLAUDE_EXIT_ON: "mcp add" };
+  const text = await runCli(box, ["plug", "claude-code", "--yes"], env);
+  assert.equal(text.code, 1);
+  assert.match(text.stderr, /claude mcp add failed \(exit code 3\)\. The old taskade entry is already removed\./);
+  const result = await plugJson(box, ["claude-code", "--yes"], env);
+  assert.equal(result.action, "failed");
+  assert.equal(result.changed, true);
+
+  const first = await plugJson(box, ["claude-code", "--yes"], { FAKE_CLAUDE_EXIT: "3" });
+  assert.match(first.error, /claude mcp remove failed/);
+  assert.equal(first.changed, false, "nothing changed when the first command fails");
+});
+
+test("changed is true when a client command changes its config and then fails", async (t) => {
+  const box = sandbox(t);
+  const claude = join(box.home, ".claude.json");
+  const codex = join(box.home, ".codex", "config.toml");
+  for (const name of ["claude", "codex"]) fakeCommand(box, name);
+  writeJson(codex, null, "");
+  const entry = JSON.stringify({ mcpServers: { taskade: { type: "http", url: SERVER } } });
+  const old = JSON.stringify({ mcpServers: { taskade: { type: "http", url: "https://old.example.com" } } });
+  const table = `[mcp_servers.taskade]\nurl = "${SERVER}"\nbearer_token_env_var = "TASKADE_TOKEN"\n`;
+  const cases = [
+    ["claude-code", null, { FAKE_CLAUDE_WRITE: claude, FAKE_CLAUDE_TEXT: entry, FAKE_CLAUDE_EXIT: "3" }, /^claude mcp add failed/],
+    ["claude-code", old, { FAKE_CLAUDE_WRITE: claude, FAKE_CLAUDE_TEXT: "{}", FAKE_CLAUDE_EXIT: "3" }, /^claude mcp remove failed/],
+    ["codex", null, { FAKE_CODEX_WRITE: codex, FAKE_CODEX_TEXT: table, FAKE_CODEX_EXIT: "3" }, /^codex mcp add failed/],
+  ];
+  for (const [client, before, env, error] of cases) {
+    writeJson(claude, null, before ?? "{}");
+    const result = await plugJson(box, [client, "--token", "--yes"], { TASKADE_TOKEN: TOKEN, ...env });
+    assert.match(result.error, error);
+    assert.equal(result.changed, true, result.error);
+  }
+});
+
+test("codex: a failed sign-in keeps the added server, and changed is true", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "codex");
+  const file = join(box.home, ".codex", "config.toml");
+  mkdirSync(join(box.home, ".codex"));
+  const added = { FAKE_CODEX_WRITE: file, FAKE_CODEX_TEXT: `[mcp_servers.taskade]\nurl = "${SERVER}"\n`, FAKE_CODEX_EXIT: "1" };
+  // An old Codex: `mcp add` succeeds and `mcp login` fails. A new one signs in inside `mcp add`, after it writes the config.
+  // In the last run, `mcp add` succeeds and the CLI cannot find the entry. Exit code 0 is enough.
+  const login = { FAKE_CODEX_EXIT: "1", FAKE_CODEX_EXIT_ON: "mcp login" };
+  for (const env of [{ ...added, ...login }, added, login]) {
+    writeFileSync(file, "");
+    const result = await plugJson(box, ["codex", "--yes"], env);
+    assert.equal(result.action, "failed");
+    assert.equal(result.changed, true);
+    assert.match(result.error, /The sign-in did not finish\. The server is added\./);
+    assert.equal(result.next, "To sign in, run: codex mcp login taskade");
+  }
+  writeFileSync(file, "");
+  const nothing = await plugJson(box, ["codex", "--yes"], { FAKE_CODEX_EXIT: "1" });
+  assert.match(nothing.error, /codex mcp add failed \(exit code 1\)/);
+  assert.equal(nothing.changed, false, "the config has no entry");
+});
+
+test("--json: an unexpected error gives an object too", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "code");
+  // Node.js refuses a zero byte in the arguments and in the environment of a command, so the spawn throws.
+  const extraEnv = { TASKADE_MCP_URL: "https://example.com/\0" };
+  const result = resultOf(await runInTerminal(box, ["plug", "vscode", "--yes", "--json"], { extraEnv }));
+  assert.equal(result.action, "failed");
+  assert.equal(result.changed, false);
+});
+
+// No full token in the output
+
+test("--json --token: each string shows only the start of the token", async (t) => {
+  for (const [client, command] of [["claude-code", "claude"], ["codex", "codex"], ["vscode", "code"], ["cursor", null]]) {
+    const box = sandbox(t);
+    if (command) fakeCommand(box, command);
+    for (const args of [[client, "--token"], [client, "--token", "--yes"]]) {
+      const result = await plugJson(box, args, { TASKADE_TOKEN: TOKEN });
+      assert.equal(result.action, args.includes("--yes") ? "applied" : "preview");
+      if (client === "codex") {
+        assert.equal(result.warning, undefined, "the config of Codex holds only the variable name");
+        if (args.includes("--yes")) assert.match(result.next, /^Set TASKADE_TOKEN in the environment where Codex runs\./);
+      } else {
+        assert.ok(JSON.stringify(result).includes("Bearer tskdp_…"), client);
+        assert.match(result.warning, /will hold your token/);
+      }
+    }
+  }
+});
+
+/** The same sandbox with its home and its current folder inside a folder named `name`. */
+function insideFolder(box, name) {
+  const inner = { ...box, home: join(box.root, name, "home"), cwd: join(box.root, name, "work") };
+  for (const dir of [inner.home, inner.cwd]) mkdirSync(dir, { recursive: true });
+  return { ...inner, env: { ...box.env, HOME: inner.home, USERPROFILE: inner.home } };
+}
+
+test("--json: a folder such as tskdp_demo stays in file and in backup, and apply works", async (t) => {
+  const box = insideFolder(sandbox(t), "tskdp_demo");
+  fakeCommand(box, "claude");
+  fakeCommand(box, "codex");
+  writeJson(cursorFile(box), { mcpServers: {} });
+  assert.equal((await plugJson(box, ["claude-code"])).file, join(box.home, ".claude.json"));
+  assert.equal((await plugJson(box, ["codex"])).file, join(box.home, ".codex", "config.toml"));
+  const preview = await plugJson(box, ["cursor"]);
+  assert.equal(preview.file, cursorFile(box));
+  const applied = await plugJson(box, preview.apply.split(" ").slice(4, -1));
+  assert.equal(applied.file, cursorFile(box));
+  assert.deepEqual(JSON.parse(readFileSync(applied.file, "utf8")), applied.block);
+  assert.equal(readFileSync(applied.backup, "utf8"), JSON.stringify({ mcpServers: {} }, null, 2) + "\n");
+  for (const client of ["cursor", "vscode"]) {
+    const { file, block } = await plugJson(box, [client, "--project", "--yes"]);
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), block, "the path of the project file is correct too");
+  }
+});
+
+test("--json: no key shows a complete token, wherever it comes from", async (t) => {
+  // Letters and digits only, as in a real token.
+  const token = "tskdp_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE12";
+  const url = `https://example.com/mcp?token=${token}`;
+  const entry = { command: "npx", env: { TASKADE_API_KEY: token }, headers: { Authorization: `Bearer ${token}` } };
+  const cases = [
+    ["in the path of the home folder", token, {}, { mcpServers: {} }],
+    ["in an old entry", "a", {}, { mcpServers: { taskade: entry } }],
+    ["in the server URL", "a", { TASKADE_MCP_URL: url }, { mcpServers: {} }],
+    ["in a server URL that is wrong", "a", { TASKADE_MCP_URL: url.replace("https", "http") }, { mcpServers: {} }],
+    ["in TASKADE_TOKEN", "a", { TASKADE_TOKEN: token }, { mcpServers: {} }],
+    ["near the error in a broken file", "a", {}, `{"mcpServers": ${token} }`],
+  ];
+  for (const [label, folder, env, content] of cases) {
+    const box = insideFolder(sandbox(t), folder);
+    for (const name of ["claude", "codex", "code"]) fakeCommand(box, name);
+    const text = typeof content === "string" ? content : JSON.stringify(content);
+    const files = [cursorFile(box), join(box.home, ".claude.json"), join(box.cwd, ".vscode", "mcp.json"), join(box.cwd, ".cursor", "mcp.json")];
+    for (const client of ["claude-code", "codex", "cursor", "vscode", "claude-desktop"]) {
+      for (const options of [[], ["--yes"], ["--project", "--yes"], ["--token", "--yes"]]) {
+        for (const file of files) writeJson(file, null, text);
+        const r = await runInTerminal(box, ["plug", client, ...options, "--json"], { extraEnv: env });
+        resultOf(r);
+        assert.ok(!(r.stdout + r.stderr).includes(token), `${label}: ${client} ${options.join(" ")}\n${r.stdout}`);
+      }
+    }
+  }
+});
+
+test("a client command that prints the token shows only its start, on stdout and on stderr", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "claude");
+  const env = {
+    TASKADE_TOKEN: TOKEN,
+    FAKE_CLAUDE_STDOUT: `Headers: {"Authorization": "Bearer ${TOKEN}"}`,
+    FAKE_CLAUDE_STDERR: `debug: ${TOKEN}`,
+  };
+  const text = await runCli(box, ["plug", "claude-code", "--token", "--yes"], env);
+  assert.equal(text.code, 0, text.stderr);
+  noTokenIn(text);
+  assert.ok(text.stdout.includes('\nHeaders: {"Authorization": "Bearer tskdp_…"}\n'));
+  assert.equal(text.stderr, "debug: tskdp_…\n");
+
+  const json = await runCli(box, ["plug", "claude-code", "--token", "--yes", "--json"], env);
+  assert.equal(resultOf(json).action, "applied");
+  assert.deepEqual(json.stderr.trim().split("\n").sort(), ['Headers: {"Authorization": "Bearer tskdp_…"}', "debug: tskdp_…"]);
+});
+
+// The config folder of Claude Code
+
+test("CLAUDE_CONFIG_DIR moves the user file of Claude Code, for plug and for doctor", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "claude");
+  const file = join(box.cwd, "claude-config", ".claude.json");
+  writeJson(file, { mcpServers: { taskade: { type: "http", url: SERVER } } });
+  // Claude Code does not expand "~", so a relative folder is possible. The result still has an absolute path.
+  for (const dir of [join(box.cwd, "claude-config"), "claude-config"]) {
+    const env = { CLAUDE_CONFIG_DIR: dir, TASKADE_MCP_URL: SERVER };
+    const result = await plugJson(box, ["claude-code"], env);
+    assert.equal(result.action, "already_connected");
+    // The current folder can be a symbolic link, so compare only the end of the path.
+    assert.ok(isAbsolute(result.file) && result.file.endsWith(join("work", "claude-config", ".claude.json")), result.file);
+    const text = await runCli(box, ["plug", "claude-code"], env);
+    assert.ok(text.stdout.includes(`Claude Code keeps the server in ${join(dir, ".claude.json")}, for all of your projects.`));
+  }
+  const doctor = await runCli(box, ["doctor", "--json"], { CLAUDE_CONFIG_DIR: "claude-config", TASKADE_MCP_URL: await downUrl() });
+  const claude = JSON.parse(doctor.stdout).checks.filter((c) => c.message.startsWith("Claude Code: "));
+  assert.deepEqual(claude.map((c) => c.status), ["ok"]);
 });

@@ -1,11 +1,13 @@
 // `taskade plug <client>`: connect one MCP client to the Taskade server.
 // Sign-in (OAuth) is the default, and no token goes anywhere.
 // `--token` puts a personal access token from TASKADE_TOKEN in a header.
+// `--json` prints one result object in place of the text. README.md describes it.
 
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   CLIENTS,
   RUN,
+  RUN_NO_QUESTION,
   SERVER_NAME,
   TOKEN_PAGE,
   claudeUserFile,
@@ -17,6 +19,8 @@ import {
 } from "./clients.mjs";
 import { deepEqual, lineDiff, mergedText, readConfig, writeConfig } from "./config-file.mjs";
 import { copyToClipboard, getEnv, homeDir, mask, runCommand, tildify, which } from "./system.mjs";
+
+const FIRST_PROMPT = "Show me what is in my Taskade workspace and what you can do for me.";
 
 /**
  * Replace every Bearer value and every Taskade token in a text with its first 6 characters.
@@ -34,6 +38,20 @@ function decodeToken(line) {
   return /tskdp_/i.test(decoded) ? decoded : line;
 }
 
+/**
+ * Print the one object of `plug --json`. No string in it holds a full token. Each string goes through
+ * `redact`, except the paths in `file` and `backup`. A program opens them, and `redact` cuts a path at a
+ * folder such as "tskdp_demo". So in a path, only a complete token is masked: 20 or more letters or digits.
+ */
+export function printResult(io, result) {
+  const masked = (key, value) => {
+    if (typeof value !== "string") return value;
+    if (key !== "file" && key !== "backup") return redact(value);
+    return value.replace(/tskdp_[a-z0-9]{20,}/gi, (token) => mask(token));
+  };
+  io.stdout.write(JSON.stringify(result, masked, 2) + "\n");
+}
+
 function show(value) {
   return JSON.stringify(value, null, 2)
     .split("\n")
@@ -45,19 +63,60 @@ function commandLine(file, args) {
   return [file, ...args].map((a) => (/^[\w\-.:/=@]+$/.test(a) ? a : `'${a.replace(/'/g, "'\\''")}'`)).join(" ");
 }
 
+/** A text without "Next: " and with a capital letter, for the result object. */
+function sentence(text) {
+  return text.replace(/^(?:Next: )?(.)/, (_, first) => first.toUpperCase());
+}
+
+/** The next step of a client that already has the server. The CLI cannot see if the user signed in. */
+function signInAgain(next) {
+  return next.replace("Next: ", "To sign in again: ");
+}
+
+/**
+ * Connect one client, or list the clients when `opts.client` is not set. Returns the exit code.
+ * With --json, the text goes nowhere and stdout gets one object. `end` and `fail` set its `action`.
+ * Only a declined question sets no `action`, and --json never asks.
+ */
 export async function plug(io, opts) {
-  const out = (text = "") => io.stdout.write(redact(text) + "\n");
-  const fail = (text) => {
-    io.stderr.write(redact(text) + "\n");
+  const result = { ok: true, client: null, action: null, changed: false };
+  const note = (fields) => Object.assign(result, fields);
+  const out = (text = "") => {
+    if (!opts.json) io.stdout.write(redact(text) + "\n");
+  };
+  const errorLine = (text) => {
+    if (!opts.json) io.stderr.write(redact(text) + "\n");
+  };
+  const end = (action, fields) => {
+    note({ action, ...fields });
+    return 0;
+  };
+  const fail = (text, fields) => {
+    errorLine(text);
+    note({ ok: false, action: "failed", ...fields, error: text });
     return 1;
   };
 
-  if (!opts.client) return listClients(io, out);
+  let code;
+  try {
+    code = await connect({ io, opts, out, errorLine, note, end, fail });
+  } catch (err) {
+    if (!opts.json) throw err;
+    code = fail(err.message);
+  }
+  if (opts.json) printResult(io, result);
+  return code;
+}
+
+async function connect(base) {
+  const { io, opts, out, note, end, fail } = base;
+  if (!opts.client) return listClients(base);
 
   const client = findClient(opts.client);
   if (!client) {
     return fail(`Unknown client: ${opts.client}\nKnown clients: ${CLIENTS.map((c) => c.id).join(", ")}`);
   }
+  note({ client: client.id });
 
   let url;
   try {
@@ -76,10 +135,22 @@ export async function plug(io, opts) {
     if (/\s/.test(token)) return fail("TASKADE_TOKEN holds a space or a line break. Set it to the token only.");
   }
 
-  const mode = opts.print ? "print" : opts.yes ? "yes" : io.interactive ? "ask" : "print";
-  const flags = [opts.project && "--project", opts.token && "--token"].filter(Boolean);
-  const applyHint = `Nothing changed. To apply it, run: ${[RUN, "plug", client.id, ...flags, "--yes"].join(" ")}`;
-  const ctx = { io, opts, out, fail, url, token, mode, applyHint, client };
+  // --json never asks. An agent can run in a terminal where nobody answers.
+  const mode = opts.print ? "print" : opts.yes ? "yes" : io.interactive && !opts.json ? "ask" : "print";
+  const flags = [opts.project && "--project", opts.token && "--token", "--yes", opts.json && "--json"].filter(Boolean);
+  const apply = [opts.json ? RUN_NO_QUESTION : RUN, "plug", client.id, ...flags].join(" ");
+  const preview = () => {
+    out(`Nothing changed. To apply it, run: ${apply}`);
+    return end("preview", { apply });
+  };
+  const applied = (fields) => {
+    firstSteps(out, client);
+    return end("applied", { changed: true, ...fields, firstPrompt: FIRST_PROMPT });
+  };
+  // Some versions of a client print the header that they store, so hide the token in their output.
+  const run = (bin, args, options) =>
+    runCommand(io, bin, args, { ...options, toStderr: opts.json, filter: token ? redact : null });
+  const ctx = { ...base, url, token, mode, apply, preview, applied, run, client };
 
   switch (client.id) {
     case "claude-code":
@@ -112,7 +183,7 @@ export async function plug(io, opts) {
   }
 }
 
-function listClients(io, out) {
+function listClients({ io, out, end }) {
   const found = CLIENTS.filter((c) => c.detect(io));
   const missing = CLIENTS.filter((c) => !found.includes(c));
   if (found.length === 0) {
@@ -126,12 +197,23 @@ function listClients(io, out) {
   out();
   out("Each command shows the change first and asks before it changes anything.");
   out("Nothing changed.");
-  return 0;
+  return end("listed", { clients: CLIENTS.map((c) => ({ id: c.id, name: c.name, found: found.includes(c) })) });
 }
 
+/** Print who can read the token. Returns the same text for the result object. */
 function tokenWarning(ctx, file, isProject) {
-  ctx.out(`Warning: ${file} will hold your token. Anyone who can read the file can use your Taskade account.`);
-  if (isProject) ctx.out(`Do not commit ${file}. Add it to .gitignore.`);
+  const lines = [`${file} will hold your token. Anyone who can read the file can use your Taskade account.`];
+  if (isProject) lines.push(`Do not commit ${file}. Add it to .gitignore.`);
+  ctx.out(`Warning: ${lines.join("\n")}`);
+  return sentence(lines.join(" "));
+}
+
+/** The last lines after a change: one prompt to try, and the Taskade skills. */
+function firstSteps(out, client) {
+  out("Then try this prompt in your agent:");
+  out(`  ${FIRST_PROMPT}`);
+  // The skills command has no target for Claude Desktop.
+  if (client.id !== "claude-desktop") out("To add the Taskade skills too, run: npx skills add taskade/skills");
 }
 
 async function confirm(ctx, question) {
@@ -144,67 +226,79 @@ async function confirm(ctx, question) {
 // Claude Code: its own command. The default scope is "user", so the server
 // works in every project. --project uses the "project" scope (.mcp.json).
 async function plugClaudeCode(ctx) {
-  const { io, opts, out, fail, url, token } = ctx;
+  const { io, opts, out, note, end, fail, run, url, token } = ctx;
   const scope = opts.project ? "project" : "user";
   const args = ["mcp", "add", "--transport", "http", "--scope", scope, SERVER_NAME, url];
   if (token) args.push("--header", `Authorization: Bearer ${token}`);
+  const remove = ["mcp", "remove", "--scope", scope, SERVER_NAME];
   const file = opts.project ? join(io.cwd, ".mcp.json") : claudeUserFile(io);
-  const config = readConfig(file, "mcpServers");
-  const existing = config.data?.mcpServers?.[SERVER_NAME];
+  const readEntry = () => readConfig(file, "mcpServers").data?.mcpServers?.[SERVER_NAME];
+  const existing = readEntry();
   const expected = expectedEntry("claude-code", url, token);
 
   out("Claude Code adds the server with its own command:");
   out(`  ${commandLine("claude", args)}`);
+  const userFile = getEnv(io.env, "CLAUDE_CONFIG_DIR") ? tildify(io, file) : "~/.claude.json";
   out(
     opts.project
       ? "Claude Code writes the server to .mcp.json in this folder, to share with your team."
-      : "Claude Code keeps the server in ~/.claude.json, for all of your projects.",
+      : `Claude Code keeps the server in ${userFile}, for all of your projects.`,
   );
-  if (token) tokenWarning(ctx, tildify(io, file), opts.project);
+  const warning = token ? tokenWarning(ctx, tildify(io, file), opts.project) : undefined;
   const signIn = token
     ? "Claude Code sends your token, so no sign-in is needed."
     : "Next: start Claude Code, type /mcp, select taskade, and sign in.";
+  note({ file: resolve(io.cwd, file) });
 
   if (existing && deepEqual(existing, expected)) {
     out("Claude Code already has this taskade server. Already connected. Nothing changed.");
-    if (!token) out(signIn.replace("Next: ", "To sign in again: "));
-    return 0;
+    if (token) return end("already_connected");
+    out(signInAgain(signIn));
+    return end("already_connected", { next: signInAgain(signIn) });
   }
+  note({ commands: (existing ? [remove, args] : [args]).map((a) => commandLine("claude", a)), warning });
   if (existing) {
+    note({ replaces: true });
     out(`Claude Code already has a different server named taskade in ${tildify(io, file)}.`);
     out("Current entry:");
     out(show(existing));
     out("New entry:");
     out(show(expected));
-    out(`The CLI removes the current entry first: claude mcp remove --scope ${scope} taskade`);
+    out(`The CLI removes the current entry first: ${commandLine("claude", remove)}`);
   }
 
   const bin = which(io, "claude");
   if (!bin) {
     out("The claude command is not on your PATH.");
     out("Install Claude Code (https://code.claude.com/docs/en/setup), then run the command above.");
-    return 0;
+    return end("command_missing", { apply: ctx.apply, next: "Install Claude Code: https://code.claude.com/docs/en/setup" });
   }
-  if (ctx.mode === "print") {
-    out(ctx.applyHint);
-    return 0;
-  }
+  if (ctx.mode === "print") return ctx.preview();
   if (!(await confirm(ctx, existing ? "Replace the entry and run this command?" : "Run this command?"))) return 0;
 
+  // A command can change the file and then fail, so compare the entry with the one before the run.
+  const noteChange = (code) => {
+    if (code === 0 || !deepEqual(readEntry(), existing)) note({ changed: true });
+  };
   if (existing) {
-    const removed = await runCommand(io, bin, ["mcp", "remove", "--scope", scope, SERVER_NAME]);
+    const removed = await run(bin, remove);
+    noteChange(removed.code);
     if (removed.code !== 0) return fail(`claude mcp remove failed (${removed.error || `exit code ${removed.code}`}).`);
   }
-  const added = await runCommand(io, bin, args);
-  if (added.code !== 0) return fail(`claude mcp add failed (${added.error || `exit code ${added.code}`}).`);
+  const added = await run(bin, args);
+  noteChange(added.code);
+  if (added.code !== 0) {
+    const lost = existing ? " The old taskade entry is already removed." : "";
+    return fail(`claude mcp add failed (${added.error || `exit code ${added.code}`}).${lost}`);
+  }
   out(`Done. ${signIn}`);
-  return 0;
+  return ctx.applied({ next: sentence(signIn) });
 }
 
 // Codex: `codex mcp add` then `codex mcp login`. A new Codex starts the
 // sign-in inside `mcp add`. Then the CLI does not run `mcp login` again.
 async function plugCodex(ctx) {
-  const { io, opts, out, fail, url, token } = ctx;
+  const { io, opts, out, note, end, fail, run, url, token } = ctx;
   if (opts.project) return fail("Codex has no --project option here. Codex keeps MCP servers in ~/.codex/config.toml.");
   const args = ["mcp", "add", SERVER_NAME, "--url", url];
   if (token) args.push("--bearer-token-env-var", "TASKADE_TOKEN");
@@ -220,13 +314,18 @@ async function plugCodex(ctx) {
     out("Codex reads the token from TASKADE_TOKEN each time it starts. The config file holds only the variable name.");
     out("Set TASKADE_TOKEN in the environment where Codex runs.");
   }
+  note({ file: resolve(io.cwd, file) });
 
   if (existing && deepEqual(existing, expected)) {
     out("Codex already has this taskade server. Already connected. Nothing changed.");
-    if (!token) out("If Codex asks you to sign in, run: codex mcp login taskade");
-    return 0;
+    if (token) return end("already_connected");
+    const next = `If Codex asks you to sign in, run: ${commandLine("codex", login)}`;
+    out(next);
+    return end("already_connected", { next });
   }
+  note({ commands: (token ? [args] : [args, login]).map((a) => commandLine("codex", a)) });
   if (existing) {
+    note({ replaces: true });
     out(`Codex already has a different server named taskade in ${tildify(io, file)}.`);
     out("Current entry:");
     out(show(existing));
@@ -239,97 +338,122 @@ async function plugCodex(ctx) {
   if (!bin) {
     out("The codex command is not on your PATH.");
     out("Install Codex (npm install -g @openai/codex, see https://github.com/openai/codex), then run the commands above.");
-    return 0;
+    return end("command_missing", {
+      apply: ctx.apply,
+      next: "Install Codex: npm install -g @openai/codex (see https://github.com/openai/codex)",
+    });
   }
-  if (ctx.mode === "print") {
-    out(ctx.applyHint);
-    return 0;
-  }
+  if (ctx.mode === "print") return ctx.preview();
   if (!(await confirm(ctx, existing ? "Replace the entry and run these commands?" : "Run these commands?"))) return 0;
 
-  const added = await runCommand(io, bin, args, { capture: true });
-  if (added.code !== 0) return fail(`codex mcp add failed (${added.error || `exit code ${added.code}`}).`);
-  if (!token && !/logged in/i.test(added.out)) {
-    const signedIn = await runCommand(io, bin, login);
-    if (signedIn.code !== 0) {
-      return fail("The sign-in did not finish. The server is added. Run this to sign in: codex mcp login taskade");
-    }
+  const signInFailed = () =>
+    fail(`The sign-in did not finish. The server is added. Run this to sign in: ${commandLine("codex", login)}`, {
+      next: `To sign in, run: ${commandLine("codex", login)}`,
+    });
+  const added = await run(bin, args, { capture: true });
+  // A new Codex writes its config before it starts the sign-in, so a failed add can leave the server added.
+  const now = readCodexEntry(file);
+  if (added.code === 0 || !deepEqual(now, existing)) note({ changed: true });
+  if (added.code !== 0) {
+    if (!token && deepEqual(now, expected)) return signInFailed();
+    return fail(`codex mcp add failed (${added.error || `exit code ${added.code}`}).`);
   }
-  out("Done. Start Codex and type /mcp to see the taskade server.");
-  return 0;
+  if (!token && !/logged in/i.test(added.out)) {
+    const signedIn = await run(bin, login);
+    if (signedIn.code !== 0) return signInFailed();
+  }
+  const next = "Start Codex and type /mcp to see the taskade server.";
+  out(`Done. ${next}`);
+  return ctx.applied({ next: token ? `Set TASKADE_TOKEN in the environment where Codex runs. ${next}` : next });
 }
 
 // VS Code without --project: its own command adds the server to the user profile.
 async function plugVsCodeUser(ctx) {
-  const { io, out, fail, url, token } = ctx;
+  const { io, out, note, end, fail, run, url, token } = ctx;
   const entry = { name: SERVER_NAME, ...expectedEntry("vscode", url, token) };
   const args = ["--add-mcp", JSON.stringify(entry)];
 
   out("VS Code adds the server to your user profile with its own command:");
   out(`  ${commandLine("code", args)}`);
-  if (token) tokenWarning(ctx, "your VS Code user profile", false);
+  const warning = token ? tokenWarning(ctx, "your VS Code user profile", false) : undefined;
+  note({ commands: [commandLine("code", args)], warning });
 
   const bin = which(io, "code");
   if (!bin) {
     out("The code command is not on your PATH.");
     out("Add it (https://code.visualstudio.com/docs/configure/command-line), then run the command above.");
     out(`Or write .vscode/mcp.json in this folder: ${RUN} plug vscode --project`);
-    return 0;
+    return end("command_missing", {
+      apply: ctx.apply,
+      next:
+        "Add the code command to your PATH (https://code.visualstudio.com/docs/configure/command-line), " +
+        "or add --project to write .vscode/mcp.json in this folder.",
+    });
   }
-  if (ctx.mode === "print") {
-    out(ctx.applyHint);
-    return 0;
-  }
+  if (ctx.mode === "print") return ctx.preview();
   if (!(await confirm(ctx, "Run this command?"))) return 0;
-  const added = await runCommand(io, bin, args);
+  const added = await run(bin, args);
   if (added.code !== 0) return fail(`code --add-mcp failed (${added.error || `exit code ${added.code}`}).`);
-  out(
-    token
-      ? "Done. Open VS Code and use the Taskade tools in Copilot Chat agent mode."
-      : "Done. In VS Code, run MCP: List Servers, start taskade, and sign in when VS Code asks.",
-  );
-  return 0;
+  const next = token
+    ? "Open VS Code and use the Taskade tools in Copilot Chat agent mode."
+    : "In VS Code, run MCP: List Servers, start taskade, and sign in when VS Code asks.";
+  out(`Done. ${next}`);
+  return ctx.applied({ next });
 }
 
 // Claude Desktop keeps a remote server as a connector in the Claude account.
 // No supported file entry adds a remote server with sign-in, so the CLI
 // gives the steps and copies the URL.
 async function plugClaudeDesktop(ctx) {
-  const { io, opts, out, fail, url, mode } = ctx;
+  const { io, opts, out, note, end, fail, url, mode, client } = ctx;
   if (opts.project) return fail("Claude Desktop has no project file.");
+  const steps = [
+    ["In Claude Desktop, open Customize, then Connectors. Older versions: Settings, then Connectors."],
+    [
+      `Click "+ Add", then "Add custom connector". Type Taskade as the name and paste ${url} as the URL.`,
+      'Keep the default sign-in settings and click "Continue" until you can click "Add".',
+    ],
+    ["Click Connect, sign in to Taskade, and allow access."],
+  ];
   out("Claude Desktop adds a remote server as a custom connector in the app. Do these 3 steps:");
-  out("  1. In Claude Desktop, open Customize, then Connectors. Older versions: Settings, then Connectors.");
-  out(`  2. Click "+ Add", then "Add custom connector". Type Taskade as the name and paste ${url} as the URL.`);
-  out('     Keep the default sign-in settings and click "Continue" until you can click "Add".');
-  out("  3. Click Connect, sign in to Taskade, and allow access.");
+  steps.forEach((lines, i) => out(`  ${i + 1}. ${lines.join("\n     ")}`));
   out("Claude keeps connectors in your Claude account, not in a file on this machine. This CLI cannot add one for you.");
-  if (mode === "print") return 0;
+  note({ steps: steps.map((lines) => lines.join(" ")) });
+  if (mode === "print") return end("manual", { firstPrompt: FIRST_PROMPT });
   const tool = await copyToClipboard(io, url);
   out(tool ? `Copied ${url} to the clipboard (${tool}).` : "No clipboard command found. Copy the URL from step 2.");
-  return 0;
+  firstSteps(out, client);
+  return end("manual", { copied: Boolean(tool), firstPrompt: FIRST_PROMPT });
 }
 
 // A client that reads a JSON file: merge one entry and keep everything else.
 async function plugJsonFile(ctx, { file, key, next }) {
-  const { io, opts, out, fail, url, token, client, mode } = ctx;
+  const { io, opts, out, errorLine, note, end, fail, url, token, client, mode } = ctx;
   const entry = expectedEntry(client.id, url, token);
   const shown = tildify(io, file);
-  const block = JSON.stringify({ [key]: { [SERVER_NAME]: entry } }, null, 2);
+  const block = { [key]: { [SERVER_NAME]: entry } };
+  const blockText = JSON.stringify(block, null, 2);
   const config = readConfig(file, key);
 
   out(`${client.name} reads ${shown}.`);
+  note({ file: resolve(io.cwd, file) });
   if (config.error) {
-    fail(`${shown}: ${config.error}. Nothing changed.`);
-    fail("Fix the file, or add this entry by hand:");
-    fail(block);
-    return 1;
+    const code = fail(`${shown}: ${config.error}. Nothing changed.`, {
+      block,
+      next: token ? "Fix the file, then run plug again." : "Fix the file, or add the block to it by hand.",
+    });
+    errorLine("Fix the file, or add this entry by hand:");
+    errorLine(blockText);
+    return code;
   }
   const existing = config.data[key]?.[SERVER_NAME];
   if (existing && deepEqual(existing, entry)) {
     out("The file already has this taskade entry. Already connected. Nothing changed.");
-    return 0;
+    return end("already_connected", token ? {} : { next: signInAgain(next) });
   }
-  if (token) tokenWarning(ctx, shown, opts.project);
+  const warning = token ? tokenWarning(ctx, shown, opts.project) : undefined;
+  note({ block, warning });
+  if (existing) note({ replaces: true });
 
   if (mode === "print") {
     if (existing) {
@@ -339,11 +463,10 @@ async function plugJsonFile(ctx, { file, key, next }) {
     } else {
       out(config.exists ? "Add this entry to the file:" : "Create the file with this content:");
     }
-    out(block);
+    out(blockText);
     if (token) out("The block shows only the start of your token. Write the file with --yes to put the full token in it.");
     out(next);
-    out(ctx.applyHint);
-    return 0;
+    return ctx.preview();
   }
 
   const text = mergedText(config, key, SERVER_NAME, entry);
@@ -362,5 +485,5 @@ async function plugJsonFile(ctx, { file, key, next }) {
   out(`Wrote ${shown}.`);
   if (backup) out(`Backup: ${tildify(io, backup)}`);
   out(next);
-  return 0;
+  return ctx.applied({ backup: backup ? resolve(io.cwd, backup) : undefined, next: sentence(next) });
 }

@@ -9,8 +9,9 @@ import { exists, getEnv, homeDir, which } from "./system.mjs";
 
 export const SERVER_NAME = "taskade";
 export const DEFAULT_SERVER_URL = "https://www.taskade.com/mcp";
-// The command that runs this CLI.
+// The command that runs this CLI. With -y, npx asks no question before a download.
 export const RUN = "npx @taskade/cli";
+export const RUN_NO_QUESTION = "npx -y @taskade/cli";
 export const TOKEN_PAGE = "https://www.taskade.com/settings/api";
 
 /**
@@ -105,8 +106,9 @@ export function expectedEntry(clientId, url, token) {
   }
 }
 
+/** The user file of Claude Code. CLAUDE_CONFIG_DIR moves it: https://code.claude.com/docs/en/claude-directory */
 export function claudeUserFile(io) {
-  return join(homeDir(io), ".claude.json");
+  return join(getEnv(io.env, "CLAUDE_CONFIG_DIR") || homeDir(io), ".claude.json");
 }
 
 export function codexConfigFile(io) {
