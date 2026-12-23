@@ -4,10 +4,10 @@
 
 ### Fixed
 
-- `plug` masks the token of an old `taskade` entry of the local package. That entry keeps the token in `env.TASKADE_API_KEY`, with no `Bearer` word, and `plug` printed it in full.
-- An error about a wrong option or word on the command line masks a token in it. The CLI repeated the option or the word in full.
-- `doctor` refuses a `TASKADE_TOKEN` that holds a space or a line break, and sends no request with it. With a line break inside, `doctor` printed the full token in an error.
-- `doctor` masks a token in the URL of a config entry, also with `--json`.
+- `plug` masks the token of an old `taskade` entry of the local package `@taskade/mcp-server`. That entry keeps the token in `env.TASKADE_API_KEY`, with no `Bearer` word, and `plug` printed it in full. (#17)
+- An error about a wrong option or word on the command line masks a token in it. The CLI repeated the option or the word in full. (#17)
+- `doctor` refuses a `TASKADE_TOKEN` that holds a space or a line break, and sends no request with it. With a line break inside, `doctor` printed the full token in an error. (#17)
+- `doctor` masks a token in the URL of a config entry, also with `--json`. (#17)
 
 ### Known issue
 

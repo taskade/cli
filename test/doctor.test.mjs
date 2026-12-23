@@ -40,18 +40,21 @@ test("doctor with a bad token reports the refusal and exits 1", async (t) => {
   assert.ok(!r.stdout.includes(BAD) && !r.stderr.includes(BAD));
 });
 
-test("doctor refuses a token with a line break, sends no request with it and never shows it", async (t) => {
+test("doctor refuses a token with a space or a line break, sends no request with it and never shows it", async (t) => {
   const box = sandbox(t);
   const server = await fakeMcpServer(t);
-  const env = { TASKADE_MCP_URL: server.url, TASKADE_TOKEN: `${BAD}\nsecond line` };
-  const text = await runCli(box, ["doctor"], env);
-  assert.match(text.stdout, /^fail\s+TASKADE_TOKEN holds a space or a line break\.\n\s+Next: Set TASKADE_TOKEN to the token only\.$/m);
-  const json = await runCli(box, ["doctor", "--json"], env);
-  const checks = JSON.parse(json.stdout).checks.filter((c) => c.group === "token");
-  assert.deepEqual(checks.map((c) => c.status), ["fail"]);
-  for (const r of [text, json]) {
-    assert.equal(r.code, 1);
-    assert.ok(!(r.stdout + r.stderr).includes(BAD), "no output holds the full token");
+  // fetch refuses a line break in a header, but it sends a space.
+  for (const token of [`${BAD}\nsecond line`, `${BAD} second`]) {
+    const env = { TASKADE_MCP_URL: server.url, TASKADE_TOKEN: token };
+    const text = await runCli(box, ["doctor"], env);
+    assert.match(text.stdout, /^fail\s+TASKADE_TOKEN holds a space or a line break\.\n\s+Next: Set TASKADE_TOKEN to the token only\.$/m);
+    const json = await runCli(box, ["doctor", "--json"], env);
+    const checks = JSON.parse(json.stdout).checks.filter((c) => c.group === "token");
+    assert.deepEqual(checks.map((c) => c.status), ["fail"]);
+    for (const r of [text, json]) {
+      assert.equal(r.code, 1);
+      assert.ok(!(r.stdout + r.stderr).includes(BAD), "no output holds the full token");
+    }
   }
   assert.ok(server.requests.every((q) => !q.headers.authorization), "no request carries the token");
 });
