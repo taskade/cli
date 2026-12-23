@@ -11,7 +11,7 @@
     "src/"
   ],
   "scripts": {
-    "test": "node --test test/cli.test.mjs test/plug.test.mjs test/doctor.test.mjs test/system.test.mjs"
+    "test": "node --test test/cli.test.mjs test/plug.test.mjs test/doctor.test.mjs test/system.test.mjs test/packages.test.mjs"
   },
   "keywords": [
     "taskade",
