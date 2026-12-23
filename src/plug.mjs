@@ -14,6 +14,7 @@ import {
   codexConfigFile,
   expectedEntry,
   findClient,
+  pluginServers,
   readCodexEntry,
   serverUrl,
 } from "./clients.mjs";
@@ -256,6 +257,14 @@ async function plugClaudeCode(ctx) {
     out(signInAgain(signIn));
     return end("already_connected", { next: signInAgain(signIn) });
   }
+  // A plugin gives the same server in all projects. --token and --project ask for an entry of their own.
+  const plugin = existing || token || opts.project ? null : pluginServers(io, "claude-code", url).find((p) => p.label === "user");
+  if (plugin) {
+    out(`Claude Code already has the taskade server through the plugin ${plugin.plugin}. Already connected. Nothing changed.`);
+    out(signInAgain(signIn));
+    // The config file holds no entry, so the result names the plugin and not the file.
+    return end("already_connected", { file: undefined, plugin: plugin.plugin, next: signInAgain(signIn) });
+  }
   note({ commands: (existing ? [remove, args] : [args]).map((a) => commandLine("claude", a)), warning });
   if (existing) {
     note({ replaces: true });
@@ -325,6 +334,13 @@ async function plugCodex(ctx) {
     const next = `If Codex asks you to sign in, run: ${commandLine("codex", login)}`;
     out(next);
     return end("already_connected", { next });
+  }
+  const plugin = token ? null : pluginServers(io, "codex", url).find((p) => p.label === "user");
+  if (plugin) {
+    out(`Codex already has the taskade server through the plugin ${plugin.plugin}. Already connected. Nothing changed.`);
+    const next = `If Codex asks you to sign in, run: ${commandLine("codex", login)}`;
+    out(next);
+    return end("already_connected", { file: undefined, plugin: plugin.plugin, next });
   }
   note({ commands: (token ? [args] : [args, login]).map((a) => commandLine("codex", a)) });
   if (existing) {
@@ -470,7 +486,9 @@ async function plugJsonFile(ctx, { file, key, next }) {
     return code;
   }
   const existing = config.data[key]?.[SERVER_NAME];
-  if (existing && deepEqual(existing, entry)) {
+  // Grok Build (formerly Cursor) reads a remote entry with or without "type": "http".
+  const equal = deepEqual(existing, entry) || (client.id === "cursor" && deepEqual(existing, { type: "http", ...entry }));
+  if (existing && equal) {
     out("The file already has this taskade entry. Already connected. Nothing changed.");
     return end("already_connected", token ? {} : { next: signInAgain(next) });
   }

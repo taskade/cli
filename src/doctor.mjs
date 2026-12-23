@@ -7,7 +7,7 @@
 // The token check follows the Streamable HTTP transport:
 // https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http
 
-import { CLIENTS, RUN, TOKEN_PAGE, clientEntries, serverUrl } from "./clients.mjs";
+import { CLIENTS, RUN, TOKEN_PAGE, clientEntries, pluginServers, sameUrl, serverUrl } from "./clients.mjs";
 import { redact } from "./plug.mjs";
 import { getEnv, tildify } from "./system.mjs";
 
@@ -42,7 +42,7 @@ export async function doctor(io, opts) {
     }
   }
 
-  for (const client of CLIENTS) checkClient(io, client, add);
+  for (const client of CLIENTS) checkClient(io, client, add, url);
 
   const ok = checks.every((c) => c.status !== "fail");
   if (opts.json) {
@@ -352,7 +352,20 @@ async function checkToken(url, token, add, version) {
   return names;
 }
 
-function checkClient(io, client, add) {
+/** How an entry gets access, and what it points at or runs. The text holds no value of "env", which can be a token. */
+function describeEntry(entry) {
+  const target = entry.url || entry.serverUrl;
+  if (!target && entry.command && typeof entry.command === "string") {
+    const command = [entry.command].concat(entry.args ?? []).filter((part) => typeof part === "string").join(" ");
+    // Another command can be a bridge that signs in with the browser, for example mcp-remote.
+    const kind = command.includes("@taskade/mcp-server") ? "local package" : "local command";
+    return { access: entry.env?.TASKADE_API_KEY ? `${kind}, token` : kind, target: `runs ${command}` };
+  }
+  const usesToken = Boolean(entry.headers?.Authorization || entry.bearer_token_env_var);
+  return { access: usesToken ? "token" : "sign-in", target: `points at ${target || "no url"}` };
+}
+
+function checkClient(io, client, add, url) {
   if (!client.detect(io)) {
     add("clients", "skip", `${client.name}: not found on this machine.`);
     return;
@@ -369,18 +382,16 @@ function checkClient(io, client, add) {
   const places = clientEntries(io, client.id);
   const found = places.filter((p) => p.entry);
   const broken = places.filter((p) => p.error);
+  // Claude Code drops the server of a plugin when an entry has the same URL.
+  if (!found.some((p) => sameUrl(p.entry.url, url))) found.push(...pluginServers(io, client.id, url));
   for (const p of broken) {
     add("clients", "fail", `${client.name}: ${tildify(io, p.file)}: ${p.error}.`, "Fix the file. The client cannot read it either.");
   }
   if (found.length) {
     for (const p of found) {
-      const usesToken = Boolean(p.entry.headers?.Authorization || p.entry.bearer_token_env_var);
-      const target = p.entry.url || p.entry.serverUrl || "no url";
-      add(
-        "clients",
-        "ok",
-        `${client.name}: taskade server in ${tildify(io, p.file)} (${p.label}${usesToken ? ", token" : ", sign-in"}) points at ${target}.`,
-      );
+      const from = p.plugin ? `from the plugin ${p.plugin}` : `in ${tildify(io, p.file)}`;
+      const { access, target } = describeEntry(p.entry);
+      add("clients", "ok", `${client.name}: taskade server ${from} (${p.label}, ${access}) ${target}.`);
     }
     return;
   }

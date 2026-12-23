@@ -2,8 +2,8 @@
 // and where each one keeps its MCP servers. Each client cites the public
 // documentation that shows its config shape and file location.
 
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { readFileSync, readdirSync, realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { readConfig } from "./config-file.mjs";
 import { exists, getEnv, homeDir, which } from "./system.mjs";
 
@@ -146,6 +146,245 @@ function jsonEntry(file, key) {
   if (!config.exists) return { file, missing: true };
   if (config.error) return { file, error: config.error };
   return { file, entry: config.data[key]?.[SERVER_NAME] };
+}
+
+/** The text of a file, or "" when it is missing or not a file. */
+function readText(file) {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+/** One form of a path for a comparison. A folder name with an accent can have two Unicode forms. */
+function samePath(a, b) {
+  return a.normalize("NFC") === b.normalize("NFC");
+}
+
+/**
+ * The folders from the root of the git checkout down to `dir`, and the root of the main checkout.
+ * In a worktree, .git is a file that names a folder in the .git folder of the main checkout, and that folder
+ * names the worktree. With no git, `dir` stands alone.
+ */
+function checkout(dir) {
+  const folders = [];
+  for (let at = dir; at !== dirname(at); at = dirname(at)) {
+    folders.unshift(at);
+    const git = join(at, ".git");
+    if (!exists(git)) continue;
+    const [, link, main] = /^gitdir: ((.+)[\\/]\.git[\\/]worktrees[\\/][^\\/]+?)\s*$/.exec(readText(git)) || [];
+    const isWorktree = link && samePath(resolve(at, link, readText(resolve(at, link, "gitdir")).trim()), git);
+    return { folders, main: isWorktree ? resolve(at, main) : at };
+  }
+  return { folders: [dir], main: dir };
+}
+
+/** Compare two server URLs without a slash at the end. */
+export function sameUrl(a, b) {
+  return typeof a === "string" && typeof b === "string" && a.replace(/\/$/, "") === b.replace(/\/$/, "");
+}
+
+/** The servers in the server file of a plugin, by name. A .mcp.json file can hold them with no "mcpServers" key. */
+function serversOf(file) {
+  const data = readConfig(file).data || {};
+  return data.mcpServers ?? (file.endsWith(".mcp.json") ? data : {});
+}
+
+/**
+ * The installed plugins of Claude Code that are on in this folder. `scope` gives the scope in which a server works, or null.
+ * Settings files, install records and scopes: https://code.claude.com/docs/en/plugins/loading
+ * The local file of a git repository: https://code.claude.com/docs/en/settings
+ * `claude plugin list --json` is not used: it starts Claude Code, which can write to its config,
+ * and it also reports a plugin that is installed only for another folder.
+ */
+function claudePlugins(io) {
+  const dir = resolve(io.cwd, getEnv(io.env, "CLAUDE_CONFIG_DIR") || join(homeDir(io), ".claude"));
+  // Claude Code expands "~" in this variable, but not in CLAUDE_CONFIG_DIR.
+  const cache = getEnv(io.env, "CLAUDE_CODE_PLUGIN_CACHE_DIR")?.replace(/^~(?=$|[\\/])/, () => homeDir(io));
+  const root = resolve(io.cwd, cache || join(dir, "plugins"));
+  // The folders and the worktrees of one repository are one project.
+  const project = checkout(io.cwd).main;
+  // They share the local file of the main checkout, but not on Windows, and not when that is the home folder.
+  const home = exists(homeDir(io)) ? realpathSync(homeDir(io)) : homeDir(io);
+  const shared = io.platform !== "win32" && !samePath(project, home);
+  // A later file overrides an earlier one, plugin by plugin.
+  const settings = [
+    ["user", join(dir, "settings.json")],
+    ["project", join(io.cwd, ".claude", "settings.json")],
+    ["local", join(io.cwd, ".claude", "settings.local.json")],
+    ["local", join(shared ? project : io.cwd, ".claude", "settings.local.json")],
+  ].map(([label, file]) => ({ label, plugins: readConfig(file, "enabledPlugins").data?.enabledPlugins || {} }));
+  const enabled = Object.assign({}, ...settings.map((s) => s.plugins));
+  const installed = readConfig(join(root, "installed_plugins.json"), "plugins").data?.plugins || {};
+  // The servers that the user turned off for this project with /mcp. On Windows, the key has forward slashes.
+  const projectKey = (io.platform === "win32" ? project.replaceAll("\\", "/") : project).normalize("NFC");
+  const off = [].concat(readConfig(claudeUserFile(io), "projects").data?.projects?.[projectKey]?.disabledMcpServers);
+  const plugins = [];
+  for (const id of Object.keys(enabled).filter((key) => enabled[key] === true)) {
+    const installs = [installed[id]].flat().filter((i) => typeof i?.installPath === "string");
+    // An install with a projectPath works only in that project.
+    const install = installs.find((i) => !i.projectPath) || installs.find((i) => samePath(checkout(String(i.projectPath)).main, project));
+    if (!install) continue;
+    // "user" means all projects: the install has no projectPath, and the user file turns the plugin on.
+    const label = install.projectPath ? install.scope || "project" : settings.find((s) => s.plugins[id] === true).label;
+    const name = readConfig(join(install.installPath, ".claude-plugin", "plugin.json")).data?.name || id.split("@")[0];
+    const scope = (server) => (off.includes(`plugin:${name}:${server}`) ? null : label);
+    plugins.push({ plugin: id, file: join(install.installPath, ".mcp.json"), scope });
+  }
+  return plugins;
+}
+
+/** A TOML table is an object with no prototype, so that a file can use each name as a key. */
+function isTable(value) {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * Add the values of a config.toml to `config`, so that a later file overrides an earlier one.
+ * It reads the tables, also the ones inside one line, and the strings, `true` and `false`. Each other value is null.
+ */
+function addToml(config, file) {
+  // A string, a comment, the end of a line, a mark, or a word.
+  const tokens = readText(file).match(/"""[^]*?"""|'''[^]*?'''|"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|#[^\n]*|\n|[[\]{},=.]|[^\s[\]{},=.#"']+/g) || [];
+  let i = 0;
+  const skipSpace = () => {
+    while (tokens[i] === "\n" || tokens[i]?.startsWith("#")) i++;
+  };
+  const string = (token = "") => {
+    if (!token.startsWith('"')) return token.replace(/^'(.*)'$/, "$1");
+    try {
+      return JSON.parse(token);
+    } catch {
+      return token.slice(1, -1);
+    }
+  };
+  const readKey = () => {
+    const path = [string(tokens[i++])];
+    while (tokens[i] === ".") path.push(string(tokens[(i += 2) - 1]));
+    return path;
+  };
+  const open = (table, path) => path.reduce((at, key) => (at[key] = isTable(at[key]) ? at[key] : Object.create(null)), table);
+  const put = (table, path, value) => {
+    if (isTable(value)) {
+      const inner = open(table, path);
+      for (const [key, item] of Object.entries(value)) put(inner, [key], item);
+    } else {
+      open(table, path.slice(0, -1))[path.at(-1)] = value;
+    }
+  };
+  const readPair = (table) => {
+    const path = readKey();
+    if (tokens[i] !== "=") return;
+    i++;
+    put(table, path, readValue());
+  };
+  const readValue = () => {
+    const token = tokens[i++];
+    if (token === "true" || token === "false") return token === "true";
+    if (token !== "{" && token !== "[") return /^["']/.test(token) ? string(token) : null;
+    const table = Object.create(null);
+    for (skipSpace(); i < tokens.length && tokens[i] !== "}" && tokens[i] !== "]"; skipSpace()) {
+      if (tokens[i] === ",") i++;
+      else if (token === "{") readPair(table);
+      else readValue();
+    }
+    i++;
+    return token === "{" ? table : null;
+  };
+  let table = config;
+  for (skipSpace(); i < tokens.length; skipSpace()) {
+    if (tokens[i] !== "[") readPair(table);
+    else if (tokens[++i] === "[") table = Object.create(null); // An array of tables.
+    else table = open(config, readKey());
+    while (i < tokens.length && tokens[i] !== "\n") i++;
+  }
+  return config;
+}
+
+/**
+ * Compare two versions as Codex does: as SemVer, or as plain text when one of them is not a SemVer version.
+ * The key of a version sorts as text: all numbers have the same length, a word comes after a number,
+ * and a release ("~") comes after its pre-releases ("-").
+ */
+export function compareVersions(a, b) {
+  const pad = (number) => number.padStart(20, "0");
+  const key = (version) => {
+    const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([\dA-Za-z.-]+))?(?:\+[\dA-Za-z.-]+)?$/.exec(version);
+    if (!match) return null;
+    const pre = match[4]?.split(".").map((part) => (/^\d+$/.test(part) ? `0${pad(part)}` : `1${part}`));
+    return match.slice(1, 4).map(pad).join(".") + (pre ? `-${pre.join(" ")}` : "~");
+  };
+  const order = (x, y) => (x < y ? -1 : Number(x > y));
+  const [x, y] = [key(a), key(b)];
+  return (x && y && order(x, y)) || order(a, b);
+}
+
+/** The folder of an installed Codex plugin: the version "local", or the highest version. */
+function codexPluginRoot(dir) {
+  let versions;
+  try {
+    versions = readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  } catch {
+    return null;
+  }
+  if (!versions.length) return null;
+  return join(dir, versions.includes("local") ? "local" : versions.sort(compareVersions).at(-1));
+}
+
+/**
+ * The installed plugins of Codex that are on in this folder. `scope` gives the scope in which a server works, or null.
+ * config.toml tables, plugin formats and the plugin cache: https://developers.openai.com/plugins/build/plugins
+ */
+function codexPlugins(io) {
+  const file = resolve(io.cwd, codexConfigFile(io));
+  const user = addToml(Object.create(null), file);
+  const here = addToml(Object.create(null), file);
+  // Codex adds each .codex/config.toml from the root of the checkout down to this folder, when the user trusts the project.
+  const { folders, main } = checkout(io.cwd);
+  // On Windows, Codex writes the folder of a project in lower case.
+  const key = (folder) => (io.platform === "win32" ? folder.toLowerCase() : folder);
+  const trust = new Map(Object.entries(user.projects || {}).map(([folder, project]) => [key(folder), project?.trust_level]));
+  const trusted = (folder) => [folder, folders[0], main].map((f) => trust.get(key(f))).find(Boolean) === "trusted";
+  for (const folder of folders.filter(trusted)) addToml(here, join(folder, ".codex", "config.toml"));
+  // A plugin in the config is on until a key turns off the plugin, one of its servers, or all plugins.
+  const isOn = (config, id, server) => {
+    const plugin = config.plugins?.[id];
+    return isTable(plugin) && config.features?.plugins !== false && plugin.enabled !== false && plugin.mcp_servers?.[server]?.enabled !== false;
+  };
+  const plugins = Object.keys(here.plugins || {}).sort().flatMap((id) => {
+    const [name, marketplace] = id.split("@");
+    const root = marketplace && codexPluginRoot(join(dirname(file), "plugins", "cache", marketplace, name));
+    if (!root) return [];
+    // Codex reads mcp.json of a plugin in the Agent Plugins format, and .mcp.json of each other plugin.
+    const schema = readConfig(join(root, "plugin.json")).data?.$schema;
+    const servers = join(root, /^https:\/\/agent-plugins\.org\/schemas\//.test(schema) ? "mcp.json" : ".mcp.json");
+    return [{ id, file: servers, names: Object.keys(serversOf(servers)) }];
+  });
+  // Two plugins can use one server name. The first plugin that is on holds it, also when its own server is off.
+  // An entry with this name hides the servers of all plugins.
+  const gives = (config, id, server) =>
+    !config.mcp_servers?.[server] && isOn(config, id, server) && plugins.find((p) => isOn(config, p.id) && p.names.includes(server))?.id === id;
+  return plugins.map(({ id, file }) => ({
+    plugin: id,
+    file,
+    scope: (server) => (!gives(here, id, server) ? null : gives(user, id, server) ? "user" : "project"),
+  }));
+}
+
+/**
+ * The servers at `url` that a plugin gives to Claude Code or Codex in this folder. Read only.
+ * It compares the URL and not the plugin id, because more than one plugin holds the Taskade server.
+ * It reads the server file of a plugin, and no server inside its manifest. The Taskade plugins have none there.
+ * Returns a list of { plugin, label, entry }. With the label "user", the server is on for all projects.
+ */
+export function pluginServers(io, clientId, url) {
+  const find = { "claude-code": claudePlugins, codex: codexPlugins }[clientId];
+  if (!find || !url) return [];
+  return find(io).flatMap(({ plugin, file, scope }) => {
+    const found = Object.entries(serversOf(file)).find(([name, server]) => sameUrl(server?.url, url) && scope(name));
+    return found ? [{ plugin, label: scope(found[0]), entry: found[1] }] : [];
+  });
 }
 
 /**

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { test } from "node:test";
-import { calls, downUrl, fakeCommand, runCli, runInTerminal, sandbox } from "./helpers.mjs";
+import { calls, claudePlugin, codexPlugin, downUrl, fakeCommand, gitFolders, runCli, runInTerminal, sandbox } from "./helpers.mjs";
 
 const SERVER = "https://www.taskade.com/mcp";
 const TOKEN = "tskdp_secret_value_0123456789";
@@ -246,6 +246,39 @@ test("cursor: an equal entry says already connected and changes nothing", async 
   assert.deepEqual(backups(cursorFile(box)), []);
 });
 
+test("cursor: an entry with type http is equal, with and without a token", async (t) => {
+  const box = sandbox(t);
+  const headers = { Authorization: `Bearer ${TOKEN}` };
+  for (const [entry, args] of [
+    [{ type: "http", url: SERVER }, []],
+    [{ type: "http", url: SERVER, headers }, ["--token"]],
+  ]) {
+    const text = JSON.stringify({ mcpServers: { taskade: entry } });
+    writeJson(cursorFile(box), null, text);
+    const r = await runCli(box, ["plug", "cursor", "--yes", ...args], { TASKADE_TOKEN: TOKEN });
+    assert.equal(r.code, 0, r.stderr);
+    noTokenIn(r);
+    assert.match(r.stdout, /Already connected/);
+    assert.equal(readFileSync(cursorFile(box), "utf8"), text);
+    assert.deepEqual(backups(cursorFile(box)), []);
+  }
+});
+
+test("cursor: an entry with another type, with other headers, or with no token yet is different", async (t) => {
+  const box = sandbox(t);
+  for (const [entry, args] of [
+    [{ type: "sse", url: SERVER }, []],
+    [{ type: "http", url: SERVER, headers: { "X-Team": "a" } }, []],
+    [{ type: "http", url: SERVER }, ["--token"]],
+  ]) {
+    writeJson(cursorFile(box), { mcpServers: { taskade: entry } });
+    const r = await runCli(box, ["plug", "cursor", "--print", ...args], { TASKADE_TOKEN: TOKEN });
+    assert.equal(r.code, 0, r.stderr);
+    noTokenIn(r);
+    assert.match(r.stdout, /The file has a different taskade entry:/);
+  }
+});
+
 test("cursor: a different entry is shown and replaced only after a yes", async (t) => {
   const box = sandbox(t);
   const old = { mcpServers: { taskade: { url: "https://old.example.com/mcp" } } };
@@ -449,6 +482,75 @@ test("claude-code with an equal entry in ~/.claude.json runs nothing", async (t)
   assert.deepEqual(calls(box, "claude"), []);
 });
 
+test("claude-code with a plugin for all projects says already connected and runs nothing", async (t) => {
+  const box = sandbox(t);
+  claudePlugin(box, { url: SERVER });
+  const missing = await runCli(box, ["plug", "claude-code", "--yes"]);
+  fakeCommand(box, "claude");
+  const yes = await runCli(box, ["plug", "claude-code", "--yes"]);
+  const print = await runCli(box, ["plug", "claude-code", "--print"]);
+  const terminal = await runInTerminal(box, ["plug", "claude-code"], { answer: true });
+  assert.deepEqual(terminal.questions, []);
+  for (const r of [missing, yes, print, terminal]) {
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /through the plugin taskade@taskade-skills\. Already connected\. Nothing changed\.\nTo sign in again: /);
+    assert.doesNotMatch(r.stdout, /To apply it, run/);
+  }
+  assert.deepEqual(calls(box, "claude"), []);
+});
+
+test("claude-code adds an entry with --token, with --project, and when the plugin does not work in all projects", async (t) => {
+  for (const [args, plugin] of [
+    [["--token"], {}],
+    [["--project"], {}],
+    // On in this project only.
+    [[], { installs: ["project"], on: { project: true } }],
+    [[], { installs: ["user"], on: { user: false, project: true } }],
+    // On in all projects except this one.
+    [[], { installs: ["user"], on: { user: true, project: false } }],
+  ]) {
+    const box = sandbox(t);
+    fakeCommand(box, "claude");
+    claudePlugin(box, { url: SERVER, ...plugin });
+    const r = await runCli(box, ["plug", "claude-code", "--yes", ...args], { TASKADE_TOKEN: TOKEN });
+    assert.equal(r.code, 0, r.stderr);
+    noTokenIn(r);
+    assert.deepEqual(calls(box, "claude").map((c) => c.args.slice(0, 2)), [["mcp", "add"]], JSON.stringify([args, plugin]));
+  }
+});
+
+test("claude-code adds an entry in a folder where the repository or the user turned the plugin off", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "claude");
+  const { root, sub } = gitFolders(box);
+  claudePlugin(box, { url: SERVER, on: { user: true, local: false } });
+  const inSub = { ...box, cwd: sub };
+  // On Windows, a subfolder does not use the local file of the repository.
+  assert.equal((await plugJson(inSub, ["claude-code"])).action, POSIX ? "preview" : "already_connected", "the local file of the repository");
+  claudePlugin(box, { url: SERVER });
+  assert.equal((await plugJson(inSub, ["claude-code"])).action, "already_connected");
+  writeJson(join(box.home, ".claude.json"), { projects: { [root.replaceAll("\\", "/")]: { disabledMcpServers: ["plugin:taskade:taskade"] } } });
+  assert.equal((await plugJson(inSub, ["claude-code"])).action, "preview", "the server is off for the project");
+});
+
+test("claude-code and codex replace a different entry when a plugin gives the server too", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "claude");
+  fakeCommand(box, "codex");
+  claudePlugin(box, { url: SERVER });
+  writeJson(join(box.home, ".claude.json"), { mcpServers: { taskade: { type: "http", url: "https://old.example.com" } } });
+  codexPlugin(box, { url: SERVER, config: '[mcp_servers.taskade]\nurl = "https://old.example.com"\n\n[plugins."taskade@taskade-skills"]\nenabled = true\n' });
+  for (const [client, command, expected] of [
+    ["claude-code", "claude", [["mcp", "remove"], ["mcp", "add"]]],
+    ["codex", "codex", [["mcp", "add"], ["mcp", "login"]]],
+  ]) {
+    const result = await plugJson(box, [client, "--yes"]);
+    assert.equal(result.action, "applied", client);
+    assert.equal(result.replaces, true);
+    assert.deepEqual(calls(box, command).map((c) => c.args.slice(0, 2)), expected);
+  }
+});
+
 test("claude-code with a different entry removes it, then adds", async (t) => {
   const box = sandbox(t);
   fakeCommand(box, "claude");
@@ -536,6 +638,50 @@ test("codex with an equal entry in config.toml runs nothing", async (t) => {
   assert.equal(r.code, 0);
   assert.match(r.stdout, /Already connected/);
   assert.deepEqual(calls(box, "codex"), []);
+});
+
+test("codex adds an entry when the plugin does not give the server, or only in this project", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "codex");
+  const { root } = gitFolders(box);
+  const table = '[plugins."taskade@taskade-skills"]\n';
+  const trust = `\n[projects.'${root}']\ntrust_level = "trusted"\n`;
+  mkdirSync(join(root, ".codex"));
+  // The user file and the project file.
+  for (const [config, project] of [
+    [`${table}enabled = false\n`, ""],
+    [`${table}\n[plugins."taskade@taskade-skills".mcp_servers.taskade]\nenabled = false\n`, ""],
+    [`${table}\n[features]\nplugins = false\n`, ""],
+    // Another plugin holds the server name, and its server is off.
+    [`${table}\n[plugins."taskade@taskade"]\n\n[plugins."taskade@taskade".mcp_servers.taskade]\nenabled = false\n`, ""],
+    [trust, table],
+    // The same state, but this project turns the other plugin off, so the server works in this project only.
+    [
+      `${table}\n[plugins."taskade@taskade"]\n\n[plugins."taskade@taskade".mcp_servers.taskade]\nenabled = false\n${trust}`,
+      '[plugins."taskade@taskade"]\nenabled = false\n',
+    ],
+    [`features = { plugins = false }\n${table}`, ""],
+    [table + trust, '[mcp_servers.taskade]\nurl = "https://old.example.com/mcp"\n'],
+  ]) {
+    codexPlugin(box, { url: SERVER, id: "taskade@taskade", config });
+    codexPlugin(box, { url: SERVER, config });
+    writeFileSync(join(root, ".codex", "config.toml"), project);
+    assert.equal((await plugJson(box, ["codex"])).action, "preview", JSON.stringify([config, project]));
+  }
+  assert.deepEqual(calls(box, "codex"), []);
+});
+
+test("codex with a plugin says already connected, and --token adds an entry", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "codex");
+  codexPlugin(box, { url: SERVER });
+  const r = await runCli(box, ["plug", "codex", "--yes"]);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /through the plugin taskade@taskade-skills\. Already connected\. Nothing changed\.\nIf Codex asks you to sign in, run: codex mcp login taskade\n$/);
+  assert.deepEqual(calls(box, "codex"), []);
+  const token = await runCli(box, ["plug", "codex", "--yes", "--token"], { TASKADE_TOKEN: TOKEN });
+  assert.equal(token.code, 0, token.stderr);
+  assert.deepEqual(calls(box, "codex").map((c) => c.args.slice(0, 2)), [["mcp", "add"]]);
 });
 
 test("codex --project exits 1", async (t) => {
@@ -801,6 +947,19 @@ test("--json with an equal entry: already_connected, with the sign-in step", asy
     assert.equal(result.firstPrompt, undefined);
   }
   assert.deepEqual(backups(cursorFile(box)), []);
+});
+
+test("--json with a plugin that gives the server: already_connected, with the id of the plugin and no file", async (t) => {
+  const box = sandbox(t);
+  claudePlugin(box, { url: SERVER });
+  codexPlugin(box, { url: SERVER, id: "taskade@taskade" });
+  for (const [client, plugin, next] of [
+    ["claude-code", "taskade@taskade-skills", "To sign in again: start Claude Code, type /mcp, select taskade, and sign in."],
+    ["codex", "taskade@taskade", "If Codex asks you to sign in, run: codex mcp login taskade"],
+  ]) {
+    const result = await plugJson(box, [client, "--yes"]);
+    assert.deepEqual(result, { ok: true, client, action: "already_connected", changed: false, plugin, next });
+  }
 });
 
 test("--json with no client command on PATH: command_missing, exit 0", async (t) => {
