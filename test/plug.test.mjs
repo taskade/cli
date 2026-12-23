@@ -109,14 +109,16 @@ test("plug cursor never shows the token of an old entry of the local package", a
 
 test("cursor: the diff masks a token that the file holds with a JSON escape", async (t) => {
   const box = sandbox(t);
-  for (const escaped of [TOKEN.replace("t", "\\u0074"), TOKEN.replace("_", "\\u005f"), TOKEN.replace("_s", "_\\u0073")]) {
-    const text = `{\n  "mcpServers": {\n    "other": { "url": "https://example.com/?a=1\\u0026b=2" },\n    "taskade": { "env": { "TASKADE_API_KEY": "${escaped}" } }\n  }\n}\n`;
+  // An escape in the first letter, in the underscore, after the prefix, and in the middle of the token.
+  for (const [plain, escape] of [["t", "\\u0074"], ["_", "\\u005F"], ["_s", "_\\u0073"], ["value", "v\\u0061lue"]]) {
+    const escaped = TOKEN.replace(plain, escape);
+    const text = `{\n  "mcpServers": {\n    "other": { "url": "https://ex\\u0061mple.com/mcp" },\n    "taskade": { "env": { "TASKADE_API_KEY": "${escaped}" } }\n  }\n}\n`;
     writeJson(cursorFile(box), null, text);
     const r = await runCli(box, ["plug", "cursor", "--yes"]);
     assert.equal(r.code, 0, r.stderr);
     assert.match(r.stdout, /^-.*"TASKADE_API_KEY": "tskdp_…"/m);
-    assert.ok(!r.stdout.includes("_value_0123456789"), "the diff must not hold the token");
-    assert.ok(r.stdout.includes("a=1\\u0026b=2"), "a string with no token keeps its escapes");
+    assert.ok(!r.stdout.includes("0123456789"), "the diff must not hold the end of the token");
+    assert.ok(r.stdout.includes("https://ex\\u0061mple.com/mcp"), "a line with no token keeps its escapes");
     const copies = backups(cursorFile(box)).map((name) => readFileSync(join(box.home, ".cursor", name), "utf8"));
     assert.ok(copies.includes(text), "the backup keeps the real bytes");
   }
