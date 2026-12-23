@@ -20,7 +20,7 @@ body:
     id: what-happened
     attributes:
       label: What happened
-      description: Write what you expected and what occurred. Copy the exact error text.
+      description: Write what you expected and what occurred. Copy the exact error text, but not the full output of `plug`. That output can show keys from your config file.
     validations:
       required: true
   - type: input
@@ -52,7 +52,7 @@ body:
       description: |
         Run the command and paste the full output. It changes nothing on your machine. If it does not start, paste the error.
 
-        **The output must hold no token.** The CLI masks Taskade tokens. It does not mask other keys. Read the output once more before you post.
+        **The output must hold no token.** The CLI masks Taskade tokens, but other keys can show in full. Read the output once more before you post.
       render: json
     validations:
       required: true

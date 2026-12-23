@@ -1,6 +1,6 @@
 # Version updates for the GitHub Actions that the workflows pin to a commit SHA.
-# GitHub sends no security alert for an action that is pinned to a SHA, so these updates are the only signal.
-# Dependabot reads the tag in the comment after each SHA and opens one grouped pull request a month.
+# Dependabot alerts do not cover an action that is pinned to a SHA.
+# Once a month, Dependabot puts all updates in one pull request. It changes the SHA and the version in the comment.
 version: 2
 updates:
   - package-ecosystem: github-actions
