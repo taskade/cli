@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, wri
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { calls, claudePlugin, codexPlugin, downUrl, fakeCommand, fakeMcpServer, runCli, sandbox } from "./helpers.mjs";
+import { calls, claudePlugin, codexPlugin, downUrl, fakeCommand, fakeMcpServer, gitFolders, runCli, runInTerminal, sandbox } from "./helpers.mjs";
 
 const GOOD = "tskdp_good_token_123";
 const BAD = "tskdp_fake_token_000000";
@@ -346,12 +346,21 @@ const NOT_FOUND = {
   Codex: ["--    Codex: installed, no taskade server found.", "      Next: npx @taskade/cli plug codex"],
 };
 
-/** Run doctor against `server` and return the lines about one client, with the Next line under each. */
-async function clientLines(box, server, name, env = {}) {
-  const r = await runCli(box, ["doctor"], { TASKADE_MCP_URL: server.url, ...env });
+/** The lines of doctor about one client, with the Next line under each. */
+function linesOf(r, name) {
   assert.equal(r.code, 0, r.stdout + r.stderr);
   const lines = r.stdout.split("\n");
   return lines.filter((line, i) => line.includes(`  ${name}: `) || (line.includes("Next: ") && lines[i - 1].includes(`  ${name}: `)));
+}
+
+async function clientLines(box, server, name, env = {}) {
+  return linesOf(await runCli(box, ["doctor"], { TASKADE_MCP_URL: server.url, ...env }), name);
+}
+
+/** Check that doctor names the plugin with `scope`, or finds no server when `scope` is null. */
+async function checkPlugin(box, server, name, scope, message) {
+  const expected = scope ? [pluginLine(name, server, scope)] : NOT_FOUND[name];
+  assert.deepEqual(await clientLines(box, server, name), expected, message);
 }
 
 function pluginLine(name, server, scope, plugin = PLUGIN) {
@@ -437,38 +446,100 @@ test("doctor names no Claude Code plugin that is off, not installed here, or for
   }
 });
 
-test("doctor finds a Claude Code plugin in CLAUDE_CONFIG_DIR and in CLAUDE_CODE_PLUGIN_CACHE_DIR", async (t) => {
+test("doctor counts the folders and the worktrees of a git repository as one Claude Code project", async (t) => {
   const box = sandbox(t);
   const server = await fakeMcpServer(t);
   fakeCommand(box, "claude");
-  const dir = join(box.cwd, "claude-config");
-  const root = join(box.cwd, "claude-plugins");
-  // A relative folder starts at the current folder.
-  for (const [options, env] of [
-    [{ dir }, { CLAUDE_CONFIG_DIR: dir }],
-    [{ dir }, { CLAUDE_CONFIG_DIR: "claude-config" }],
-    [{ root }, { CLAUDE_CODE_PLUGIN_CACHE_DIR: root }],
-    [{ root }, { CLAUDE_CODE_PLUGIN_CACHE_DIR: "claude-plugins" }],
+  const { root, sub, worktree } = gitFolders(box);
+  const put = (folder, name, value) => {
+    mkdirSync(join(folder, ".claude"), { recursive: true });
+    writeFileSync(join(folder, ".claude", name), JSON.stringify({ enabledPlugins: { [PLUGIN]: value } }));
+  };
+  const local = "settings.local.json";
+  // The install records, the user file, the other files, and the scope in the root, in the subfolder and in the worktree.
+  for (const [installs, on, files, scopes] of [
+    // The local file of the main checkout works in each folder, and it overrides the local file of a subfolder.
+    [["user"], { user: true }, [[root, local, false]], [null, null, null]],
+    [["user"], {}, [[root, local, true]], ["local", "local", "local"]],
+    [["user"], { user: true }, [[root, local, true], [sub, local, false]], ["user", "user", "user"]],
+    [["user"], { user: true }, [[sub, local, false]], ["user", null, "user"]],
+    // The project file works only in its own folder.
+    [["user"], { user: true }, [[root, "settings.json", false]], [null, "user", "user"]],
+    [["project"], {}, [[root, "settings.json", true], [worktree, "settings.json", true]], ["project", null, "project"]],
+    // An install for one folder works in the whole repository.
+    [["project"], { user: true }, [], ["project", "project", "project"]],
+    [["local"], {}, [[root, local, true]], ["local", "local", "local"]],
   ]) {
-    claudePlugin(box, { url: server.url, ...options });
-    assert.deepEqual(await clientLines(box, server, "Claude Code", env), [pluginLine("Claude Code", server, "user")]);
-    assert.deepEqual(await clientLines(box, server, "Claude Code"), NOT_FOUND["Claude Code"]);
+    for (const folder of [root, sub, worktree]) rmSync(join(folder, ".claude"), { recursive: true, force: true });
+    claudePlugin(box, { url: server.url, installs, on });
+    for (const file of files) put(...file);
+    for (const [i, cwd] of [root, sub, worktree].entries()) {
+      await checkPlugin({ ...box, cwd }, server, "Claude Code", scopes[i], JSON.stringify([installs, on, files, i]));
+    }
   }
 });
+
+test("doctor names no server of a Claude Code plugin that the user turned off for the project", async (t) => {
+  const box = sandbox(t);
+  const server = await fakeMcpServer(t);
+  fakeCommand(box, "claude");
+  const { root, sub, worktree } = gitFolders(box);
+  claudePlugin(box, { url: server.url });
+  const turnOff = (folder, name) =>
+    writeFileSync(join(box.home, ".claude.json"), JSON.stringify({ projects: { [folder.replaceAll("\\", "/")]: { disabledMcpServers: [name] } } }));
+  turnOff(root, "plugin:taskade:taskade");
+  for (const cwd of [root, sub, worktree]) await checkPlugin({ ...box, cwd }, server, "Claude Code", null);
+  await checkPlugin({ ...box, cwd: box.home }, server, "Claude Code", "user", "another project");
+  turnOff(root, "taskade");
+  await checkPlugin({ ...box, cwd: root }, server, "Claude Code", "user", "another server");
+});
+
+test("doctor finds the plugins of a client in a folder that a variable moved", async (t) => {
+  const box = sandbox(t);
+  const server = await fakeMcpServer(t);
+  fakeCommand(box, "claude");
+  fakeCommand(box, "codex");
+  const at = (name) => join(box.cwd, name);
+  // Each folder also as a relative path. The CLI runs in this process, whose current folder is not the one of the sandbox.
+  for (const [name, write, env] of [
+    ["Claude Code", () => claudePlugin(box, { url: server.url, dir: at("config") }), { CLAUDE_CONFIG_DIR: at("config") }],
+    ["Claude Code", () => claudePlugin(box, { url: server.url, dir: at("config") }), { CLAUDE_CONFIG_DIR: "config" }],
+    ["Claude Code", () => claudePlugin(box, { url: server.url, root: at("plugins") }), { CLAUDE_CODE_PLUGIN_CACHE_DIR: at("plugins") }],
+    ["Claude Code", () => claudePlugin(box, { url: server.url, root: at("plugins") }), { CLAUDE_CODE_PLUGIN_CACHE_DIR: "plugins" }],
+    ["Claude Code", () => claudePlugin(box, { url: server.url, root: join(box.home, "plugins") }), { CLAUDE_CODE_PLUGIN_CACHE_DIR: "~/plugins" }],
+    ["Codex", () => codexPlugin(box, { url: server.url, home: at("codex") }), { CODEX_HOME: at("codex") }],
+    ["Codex", () => codexPlugin(box, { url: server.url, home: at("codex") }), { CODEX_HOME: "codex" }],
+  ]) {
+    write();
+    const r = await runInTerminal(box, ["doctor"], { extraEnv: { TASKADE_MCP_URL: server.url, ...env } });
+    assert.deepEqual(linesOf(r, name), [pluginLine(name, server, "user")], JSON.stringify(env));
+    await checkPlugin(box, server, name, null, "without the variable");
+  }
+});
+
+const TABLE = `[plugins."${PLUGIN}"]\n`;
+const POLICY = `[plugins."${PLUGIN}".mcp_servers.taskade]\n`;
 
 test("doctor sees the Taskade server of a Codex plugin", async (t) => {
   const box = sandbox(t);
   const server = await fakeMcpServer(t);
   fakeCommand(box, "codex");
   for (const [name, options] of Object.entries({
-    "as Codex writes it": {},
-    "no enabled key": { table: "" },
-    "a policy table for the server": { table: `enabled = true\n\n[plugins."${PLUGIN}".mcp_servers.taskade]\nenabled = true` },
+    "as Codex writes it": { config: `[marketplaces.taskade-skills]\nsource_type = "git"\n\n${TABLE}enabled = true\n\n[plugins."other@x"]\nenabled = false\n` },
+    "no enabled key": { config: TABLE },
+    "a policy that keeps the server on": { config: `${TABLE}enabled = true\n\n${POLICY}enabled = true\n` },
+    "an array of tables after it": { config: `${TABLE}\n[[skills.config]]\nenabled = false\n` },
+    "a byte order mark": { config: `\uFEFF${TABLE}` },
+    "Windows line ends and a comment": { config: `${TABLE}enabled = true # on\n`.replaceAll("\n", "\r\n") },
     "the other Taskade plugin": { id: "taskade@taskade" },
-    "a plugin that is not in the Agent Plugins format": { agentPlugin: false },
+    "a trailing slash": { url: `${server.url}/` },
   })) {
     codexPlugin(box, { url: server.url, ...options });
-    assert.deepEqual(await clientLines(box, server, "Codex"), [pluginLine("Codex", server, "user", options.id)], name);
+    assert.deepEqual(
+      await clientLines(box, server, "Codex"),
+      [pluginLine("Codex", { url: options.url || server.url }, "user", options.id)],
+      name,
+    );
   }
   assert.deepEqual(calls(box, "codex"), []);
 });
@@ -478,31 +549,93 @@ test("doctor names no Codex plugin that is off, not installed, or for another se
   const server = await fakeMcpServer(t);
   fakeCommand(box, "codex");
   for (const [name, set] of Object.entries({
-    "off": () => codexPlugin(box, { url: server.url, table: "enabled = false" }),
+    "off": () => codexPlugin(box, { url: server.url, config: `${TABLE}enabled = false\n` }),
+    "its server is off": () => codexPlugin(box, { url: server.url, config: `${TABLE}enabled = true\n\n${POLICY}enabled = false\n` }),
+    "all plugins are off": () => codexPlugin(box, { url: server.url, config: `${TABLE}\n[features]\nplugins = false\n` }),
+    "all plugins are off, with a dotted key": () => codexPlugin(box, { url: server.url, config: `features.plugins = false\n${TABLE}` }),
     "another server URL": () => codexPlugin(box, { url: "https://example.com/mcp" }),
     "on, but not installed": () => rmSync(join(dirname(codexPlugin(box, { url: server.url }).config), "plugins"), { recursive: true }),
-    "the server in the file of the other plugin format": () => {
-      const { servers } = codexPlugin(box, { url: server.url });
-      renameSync(servers, join(dirname(servers), ".mcp.json"));
-    },
   })) {
     set();
-    assert.deepEqual(await clientLines(box, server, "Codex"), NOT_FOUND.Codex, name);
+    await checkPlugin(box, server, "Codex", null, name);
   }
 });
 
-test("doctor names the entry of a client, and not the plugin that gives the same server", async (t) => {
+test("doctor reads the version and the server file that Codex loads", async (t) => {
+  const server = await fakeMcpServer(t);
+  const other = "https://example.com/mcp";
+  // The version with the Taskade server, the other version, and the version that Codex loads.
+  for (const [taskade, rest, loaded] of [
+    ["0.10.4", "0.9.1", "0.10.4"],
+    ["0.9.1", "0.10.4", "0.10.4"],
+    ["local", "v9.0.0", "local"],
+    ["1.0.0", "1.0.0-beta.2", "1.0.0"],
+  ]) {
+    const box = sandbox(t);
+    fakeCommand(box, "codex");
+    codexPlugin(box, { url: other, version: rest });
+    codexPlugin(box, { url: server.url, version: taskade });
+    await checkPlugin(box, server, "Codex", loaded === taskade ? "user" : null, `${taskade} beside ${rest}`);
+  }
+  // Only a plugin in the Agent Plugins format keeps its servers in mcp.json.
+  for (const agentPlugin of [true, false]) {
+    const box = sandbox(t);
+    fakeCommand(box, "codex");
+    const { servers } = codexPlugin(box, { url: server.url, agentPlugin });
+    await checkPlugin(box, server, "Codex", "user");
+    renameSync(servers, join(dirname(servers), agentPlugin ? ".mcp.json" : "mcp.json"));
+    await checkPlugin(box, server, "Codex", null, "the file of the other format");
+  }
+});
+
+test("doctor follows the project files of Codex, and only when the user trusts the project", async (t) => {
+  const box = sandbox(t);
+  const server = await fakeMcpServer(t);
+  fakeCommand(box, "codex");
+  const { root, sub, worktree } = gitFolders(box);
+  const trust = (folder, level = "trusted") => `\n[projects.'${folder}']\ntrust_level = "${level}"\n`;
+  const on = `${TABLE}enabled = true\n`;
+  const off = `${TABLE}enabled = false\n`;
+  // The user file, the project files, and the scope in the root, in the subfolder and in the worktree.
+  for (const [config, files, scopes] of [
+    [on, [[root, off]], ["user", "user", "user"]],
+    [on + trust(root), [[root, off]], [null, null, "user"]],
+    [on + trust(root), [[sub, off]], ["user", null, "user"]],
+    [on + trust(root), [[root, off], [sub, on]], [null, "user", "user"]],
+    [on + trust(root), [[worktree, off]], ["user", "user", null]],
+    [on + trust(root) + trust(worktree, "untrusted"), [[worktree, off]], ["user", "user", "user"]],
+    [on + trust(root), [[root, `${POLICY}enabled = false\n`]], [null, null, "user"]],
+    [trust(root), [[root, on]], ["project", "project", null]],
+  ]) {
+    for (const folder of [root, sub, worktree]) rmSync(join(folder, ".codex"), { recursive: true, force: true });
+    codexPlugin(box, { url: server.url, config });
+    for (const [folder, text] of files) {
+      mkdirSync(join(folder, ".codex"), { recursive: true });
+      writeFileSync(join(folder, ".codex", "config.toml"), text);
+    }
+    for (const [i, cwd] of [root, sub, worktree].entries()) {
+      await checkPlugin({ ...box, cwd }, server, "Codex", scopes[i], JSON.stringify([config, files, i]));
+    }
+  }
+});
+
+test("doctor names the servers that a client loads when it has an entry and a plugin", async (t) => {
   const box = sandbox(t);
   const server = await fakeMcpServer(t);
   fakeCommand(box, "claude");
   fakeCommand(box, "codex");
   claudePlugin(box, { url: server.url });
-  writeFileSync(join(box.home, ".claude.json"), JSON.stringify({ mcpServers: { taskade: { type: "http", url: server.url } } }));
   const { config } = codexPlugin(box, { url: server.url });
-  writeFileSync(config, `${readFileSync(config, "utf8")}\n[mcp_servers.taskade]\nurl = "${server.url}"\n`);
-  for (const [name, file] of [["Claude Code", /in ~[\\/]\.claude\.json \(user, sign-in\)/], ["Codex", /in ~[\\/]\.codex[\\/]config\.toml \(user, sign-in\)/]]) {
-    const lines = await clientLines(box, server, name);
-    assert.equal(lines.length, 1);
-    assert.match(lines[0], file);
+  const table = readFileSync(config, "utf8");
+  // Claude Code drops the plugin server only for an entry with the same URL. Codex drops it for each entry with the name taskade.
+  for (const [url, dropped] of [[server.url, true], ["https://old.example.com/mcp", false]]) {
+    writeFileSync(join(box.home, ".claude.json"), JSON.stringify({ mcpServers: { taskade: { type: "http", url } } }));
+    writeFileSync(config, `${table}\n[mcp_servers.taskade]\nurl = "${url}"\n`);
+    const claude = await clientLines(box, server, "Claude Code");
+    assert.match(claude[0], /in ~[\\/]\.claude\.json \(user, sign-in\)/);
+    assert.deepEqual(claude.slice(1), dropped ? [] : [pluginLine("Claude Code", server, "user")]);
+    const codex = await clientLines(box, server, "Codex");
+    assert.equal(codex.length, 1);
+    assert.match(codex[0], /in ~[\\/]\.codex[\\/]config\.toml \(user, sign-in\)/);
   }
 });

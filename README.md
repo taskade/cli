@@ -63,7 +63,7 @@ When a client command (`claude`, `codex`, `code`) is not on your PATH, the CLI p
 
 The link for Claude Desktop adds nothing by itself. You check the form and add the connector in Claude. In an organization, an owner adds the connector for the whole organization.
 
-When a plugin already gives Claude Code or Codex the Taskade server in all of your projects, the CLI says "Already connected" and changes nothing. With `--token` or `--project`, it adds its own entry.
+When a plugin already gives Claude Code or Codex the Taskade server in all of your projects, and the config has no `taskade` entry, the CLI says "Already connected" and changes nothing. `--token` still adds an entry, and so does `--project` for Claude Code.
 
 When the CLI changes a JSON file, it:
 
@@ -164,7 +164,7 @@ It checks:
 1. The Node.js version.
 2. The server: a request with no sign-in must return 401 with a `www-authenticate` header that names the sign-in metadata. It then reads that metadata and the metadata of the authorization server.
 3. With `TASKADE_TOKEN` set: an MCP `initialize` request and a `tools/list` request with your token. It reports that the token works and the server lists its tools, or the exact refusal of the server.
-4. The clients on your machine, and whether each one has a `taskade` server entry. It also sees a Taskade server that a Claude Code or Codex plugin gives. It only reads the files.
+4. The clients on your machine, and whether each one has a `taskade` server entry. It also sees a Taskade server that an installed plugin of Claude Code or Codex gives. It only reads the files.
 
 This capture shows `plug` and then `doctor` on a machine that has no Taskade server yet:
 

@@ -25,7 +25,7 @@ The clients are `claude-code` (alias `claude`), `codex`, `cursor`, `vscode` (ali
 - The sign-in opens in the browser of the user and needs no token. For a machine with no browser, ask the user to set `TASKADE_TOKEN`, then add `--token`.
 - Never put a token on the command line. The CLI refuses it.
 - Never print, log or commit a config file that holds a token. Without `--json`, do not copy the output of `plug` to a log or an issue. It can show an old `taskade` entry, the lines near the change and the output of a client command, and these can hold secrets. With `--json`, the object shows none of them, and stderr holds the output of a client command. Only the `error` about invalid JSON can quote a few characters of the file.
-- `plug` and `doctor` see the Taskade plugin of Claude Code and of Codex only. When the plugin is installed in another client, do not run `plug` for that client.
+- `plug` and `doctor` see a Taskade plugin that the user installed in Claude Code or Codex. They do not see a plugin of another client, a plugin from a claude.ai account, or a plugin that an organization turns on. When a client has such a plugin, do not run `plug` for that client.
 - Read the result of `doctor --json`: `{ ok, server, checks }`. Each check has a `group`, a `status` (`ok`, `fail` or `skip`) and a `message`. It has a `next` when the CLI knows the next step.
 - Exit code 0 means that the CLI ended with no error. It does not mean that the client is connected. For `plug --json`, read `action`.
 - Exit code 1 means an error. Examples are a wrong argument, a failed client command, and a failed `doctor` check.

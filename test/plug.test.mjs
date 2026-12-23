@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { test } from "node:test";
-import { calls, claudePlugin, codexPlugin, downUrl, fakeCommand, runCli, runInTerminal, sandbox } from "./helpers.mjs";
+import { calls, claudePlugin, codexPlugin, downUrl, fakeCommand, gitFolders, runCli, runInTerminal, sandbox } from "./helpers.mjs";
 
 const SERVER = "https://www.taskade.com/mcp";
 const TOKEN = "tskdp_secret_value_0123456789";
@@ -519,6 +519,37 @@ test("claude-code adds an entry with --token, with --project, and when the plugi
   }
 });
 
+test("claude-code adds an entry in a folder where the repository or the user turned the plugin off", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "claude");
+  const { root, sub } = gitFolders(box);
+  claudePlugin(box, { url: SERVER, on: { user: true, local: false } });
+  const inSub = { ...box, cwd: sub };
+  assert.equal((await plugJson(inSub, ["claude-code"])).action, "preview", "the local file of the repository");
+  claudePlugin(box, { url: SERVER });
+  assert.equal((await plugJson(inSub, ["claude-code"])).action, "already_connected");
+  writeJson(join(box.home, ".claude.json"), { projects: { [root.replaceAll("\\", "/")]: { disabledMcpServers: ["plugin:taskade:taskade"] } } });
+  assert.equal((await plugJson(inSub, ["claude-code"])).action, "preview", "the server is off for the project");
+});
+
+test("claude-code and codex replace a different entry when a plugin gives the server too", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "claude");
+  fakeCommand(box, "codex");
+  claudePlugin(box, { url: SERVER });
+  writeJson(join(box.home, ".claude.json"), { mcpServers: { taskade: { type: "http", url: "https://old.example.com" } } });
+  codexPlugin(box, { url: SERVER, config: '[mcp_servers.taskade]\nurl = "https://old.example.com"\n\n[plugins."taskade@taskade-skills"]\nenabled = true\n' });
+  for (const [client, command, expected] of [
+    ["claude-code", "claude", [["mcp", "remove"], ["mcp", "add"]]],
+    ["codex", "codex", [["mcp", "add"], ["mcp", "login"]]],
+  ]) {
+    const result = await plugJson(box, [client, "--yes"]);
+    assert.equal(result.action, "applied", client);
+    assert.equal(result.replaces, true);
+    assert.deepEqual(calls(box, command).map((c) => c.args.slice(0, 2)), expected);
+  }
+});
+
 test("claude-code with a different entry removes it, then adds", async (t) => {
   const box = sandbox(t);
   fakeCommand(box, "claude");
@@ -605,6 +636,25 @@ test("codex with an equal entry in config.toml runs nothing", async (t) => {
   const r = await runCli(box, ["plug", "codex", "--yes"]);
   assert.equal(r.code, 0);
   assert.match(r.stdout, /Already connected/);
+  assert.deepEqual(calls(box, "codex"), []);
+});
+
+test("codex adds an entry when the plugin or its server is off, and when only this project turns the plugin on", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "codex");
+  const { root } = gitFolders(box);
+  const table = '[plugins."taskade@taskade-skills"]\n';
+  mkdirSync(join(root, ".codex"));
+  writeFileSync(join(root, ".codex", "config.toml"), table);
+  for (const config of [
+    `${table}enabled = false\n`,
+    `${table}\n[plugins."taskade@taskade-skills".mcp_servers.taskade]\nenabled = false\n`,
+    `${table}\n[features]\nplugins = false\n`,
+    `[projects.'${root}']\ntrust_level = "trusted"\n`,
+  ]) {
+    codexPlugin(box, { url: SERVER, config });
+    assert.equal((await plugJson(box, ["codex"])).action, "preview", config);
+  }
   assert.deepEqual(calls(box, "codex"), []);
 });
 

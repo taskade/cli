@@ -257,7 +257,7 @@ async function plugClaudeCode(ctx) {
     out(signInAgain(signIn));
     return end("already_connected", { next: signInAgain(signIn) });
   }
-  // A plugin for all projects gives the same server. --token and --project ask for an entry of their own.
+  // A plugin gives the same server in all projects. --token and --project ask for an entry of their own.
   const plugin = existing || token || opts.project ? null : pluginServers(io, "claude-code", url).find((p) => p.label === "user");
   if (plugin) {
     out(`Claude Code already has the taskade server through the plugin ${plugin.plugin}. Already connected. Nothing changed.`);
@@ -335,7 +335,7 @@ async function plugCodex(ctx) {
     out(next);
     return end("already_connected", { next });
   }
-  const [plugin] = existing || token ? [] : pluginServers(io, "codex", url);
+  const plugin = existing || token ? null : pluginServers(io, "codex", url).find((p) => p.label === "user");
   if (plugin) {
     out(`Codex already has the taskade server through the plugin ${plugin.plugin}. Already connected. Nothing changed.`);
     const next = `If Codex asks you to sign in, run: ${commandLine("codex", login)}`;

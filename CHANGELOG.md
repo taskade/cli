@@ -9,10 +9,10 @@
 
 ### Fixed
 
-- `doctor` sees a Taskade server that a Claude Code or Codex plugin gives. It said "no taskade server found" and offered `plug`. (#21)
-- `plug claude-code` and `plug codex` say "Already connected" when a plugin gives the server in all projects. With `--json`, `plugin` holds the id of the plugin. With `--token` or `--project`, they still add an entry. (#21)
+- `doctor` sees a Taskade server that an installed plugin of Claude Code or Codex gives. It said "no taskade server found" and offered `plug`. (#21)
+- `plug claude-code` and `plug codex` say "Already connected" when a plugin gives the server in all projects. With `--json`, `plugin` holds the id of the plugin. `--token` still adds an entry, and so does `plug claude-code --project`. (#21)
 - `plug cursor` treats an entry with `"type": "http"` as equal to the entry that it writes. It called that entry different and offered to replace it. (#21)
-- `doctor` names the command of a `taskade` entry with no URL, for example an old entry of the local package `@taskade/mcp-server`. It said that the entry uses the sign-in and points at "no url". (#21)
+- When a `taskade` entry in a JSON config file has a command and no URL, `doctor` names the command. An example is an old entry of the local package `@taskade/mcp-server`. `doctor` said that the entry uses the sign-in and points at "no url". (#21)
 
 ## 0.3.0
 

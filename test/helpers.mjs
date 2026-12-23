@@ -92,19 +92,31 @@ export function claudePlugin(
 }
 
 /**
- * Write the files that `codex plugin add` writes (Codex 0.179.0): the table in config.toml and the plugin with its server.
+ * Write the files that `codex plugin add` writes (Codex 0.179.0): config.toml and the plugin with its server.
  * With `agentPlugin`, the plugin has the Agent Plugins format, and mcp.json holds the server. Else .mcp.json holds it.
  */
-export function codexPlugin(box, { url, id = "taskade@taskade-skills", table = "enabled = true", agentPlugin = true }) {
-  const home = join(box.home, ".codex");
+export function codexPlugin(
+  box,
+  { url, id = "taskade@taskade-skills", config = `[plugins."${id}"]\nenabled = true\n`, version = "0.10.4", agentPlugin = true, home = join(box.home, ".codex") },
+) {
   const [name, marketplace] = id.split("@");
-  const root = join(home, "plugins", "cache", marketplace, name, "0.10.4");
+  const root = join(home, "plugins", "cache", marketplace, name, version);
   const files = { config: join(home, "config.toml"), servers: join(root, agentPlugin ? "mcp.json" : ".mcp.json") };
-  rmSync(join(home, "plugins"), { recursive: true, force: true });
+  write(files.config, config);
   write(join(root, "plugin.json"), JSON.stringify({ name, ...(agentPlugin ? { $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json" } : {}) }));
-  write(files.config, `[marketplaces.${marketplace}]\nsource_type = "git"\n\n[plugins."${id}"]\n${table}\n\n[plugins."other@x"]\nenabled = true\n`);
   write(files.servers, JSON.stringify({ mcpServers: { taskade: { type: "streamable-http", url } } }));
   return files;
+}
+
+/** Make the work folder of the sandbox a git repository with a subfolder and a worktree. Returns the real path of each folder. */
+export function gitFolders(box) {
+  const root = realpathSync(box.cwd);
+  const folders = { root, sub: join(root, "packages", "app"), worktree: join(realpathSync(box.root), "worktree") };
+  mkdirSync(join(root, ".git"));
+  mkdirSync(folders.sub, { recursive: true });
+  // Git writes this file in a worktree, with forward slashes on each system.
+  write(join(folders.worktree, ".git"), `gitdir: ${root.replaceAll("\\", "/")}/.git/worktrees/worktree\n`);
+  return folders;
 }
 
 /** Run the CLI as a child process. Its stdin is a pipe, so it is not interactive. */
