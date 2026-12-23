@@ -2,6 +2,8 @@
 
 ## 0.2.4
 
+Versions 0.2.1, 0.2.2 and 0.2.3 were never published to npm. This version carries their changes too.
+
 ### Fixed
 
 - `plug` masks the token of an old `taskade` entry of the local package `@taskade/mcp-server`. That entry keeps the token in `env.TASKADE_API_KEY`, with no `Bearer` word, and `plug` printed it in full. (#17)
