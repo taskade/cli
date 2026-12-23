@@ -1,0 +1,25 @@
+# @taskade/cli
+
+> A command-line tool that connects Claude Code, Codex, Grok Build (formerly Cursor) or VS Code to the hosted Taskade MCP server. It gives the steps for Claude Desktop, and it checks a connection.
+
+The server is https://www.taskade.com/mcp. It works on every Taskade plan, Free included. The sign-in opens in the browser and needs no token. The CLI needs Node.js 18 or later and has no dependencies.
+
+- `npx -y @taskade/cli plug`: list the MCP clients on this machine. It changes nothing.
+- `npx -y @taskade/cli plug <client> --print`: show the change for one client. It changes nothing.
+- `npx -y @taskade/cli plug <client> --yes`: apply the change with no question. Run it only after the user agrees.
+- `npx -y @taskade/cli doctor`: check why a connection fails. It changes nothing.
+
+The clients are `claude-code`, `codex`, `cursor`, `vscode` and `claude-desktop`.
+
+## Docs
+
+- [README](https://github.com/taskade/cli/blob/main/README.md): the clients, the options, the token path and the environment variables
+- [AGENTS.md](https://github.com/taskade/cli/blob/main/AGENTS.md): the rules for an AI agent that runs this CLI, and the design rules for a contributor
+- [Hosted Taskade MCP](https://www.taskade.com/docs/mcp/hosted-mcp): the guide for the hosted server
+
+## Related
+
+- [SKILL.md](https://www.taskade.com/SKILL.md): the steps for an agent that sets itself up
+- [taskade/skills](https://github.com/taskade/skills): the Taskade skills and plugin for AI agents
+- [taskade/mcp](https://github.com/taskade/mcp): the Taskade MCP server package and plugin
+- [taskade.com/llms.txt](https://www.taskade.com/llms.txt): the index of the Taskade website
