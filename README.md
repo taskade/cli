@@ -63,6 +63,8 @@ When a client command (`claude`, `codex`, `code`) is not on your PATH, the CLI p
 
 The link for Claude Desktop adds nothing by itself. You check the form and add the connector in Claude. In an organization, an owner adds the connector for the whole organization.
 
+When a plugin already gives Claude Code or Codex the Taskade server in all of your projects, the CLI says "Already connected" and changes nothing. With `--token` or `--project`, it adds its own entry.
+
 When the CLI changes a JSON file, it:
 
 - Shows the file and the exact change as a diff.
@@ -119,7 +121,7 @@ npx -y @taskade/cli plug cursor --yes --json
 | `listed` | You gave no client name. `clients` holds each client with its `id`, its `name` and `found`. | 0 |
 | `preview` | Nothing changed. `commands` or `block` is the change. Run `apply` to make it. | 0 |
 | `applied` | The CLI wrote the file, or the client command ended with no error. `next` is the next step of the user. | 0 |
-| `already_connected` | The client already has an equal `taskade` entry. The CLI cannot see if the user signed in. | 0 |
+| `already_connected` | The client already has an equal `taskade` entry, or a plugin gives the server. The CLI cannot see if the user signed in. | 0 |
 | `command_missing` | The command of the client is not on your PATH. Do the `next` step, then run `apply`. | 0 |
 | `manual` | The CLI cannot add the server to Claude Desktop. Open the `link`, or do the `steps` in the app. | 0 |
 | `failed` | `error` tells you why. A wrong argument gives `failed` too. | 1 |
@@ -128,6 +130,7 @@ npx -y @taskade/cli plug cursor --yes --json
 - `changed` is true when a config changed. With `failed`, it means that a part of the change is in place, for example a server with no sign-in.
 - `replaces` is true when the change replaces a different `taskade` entry.
 - `file` and `backup` are absolute paths.
+- `plugin` is the id of the plugin that gives the server, for example `taskade@taskade-skills`. The object then has no `file`, because the config file holds no entry.
 - For `vscode` without `--project`, the CLI cannot read the user profile. Thus the object has no `file`, a repeated run gives `applied` again, and `changed` stays false when the `code` command fails.
 - `copied` tells you if the `link` is in the clipboard. Only `claude-desktop` with `--yes` has it.
 - `warning` tells you which file or profile will hold your token. `commands` and `block` show only the start of the token, so run `apply` and do not copy them.
@@ -161,7 +164,7 @@ It checks:
 1. The Node.js version.
 2. The server: a request with no sign-in must return 401 with a `www-authenticate` header that names the sign-in metadata. It then reads that metadata and the metadata of the authorization server.
 3. With `TASKADE_TOKEN` set: an MCP `initialize` request and a `tools/list` request with your token. It reports that the token works and the server lists its tools, or the exact refusal of the server.
-4. The clients on your machine, and whether each one has a `taskade` server entry. It only reads the files.
+4. The clients on your machine, and whether each one has a `taskade` server entry. It also sees a Taskade server that a Claude Code or Codex plugin gives. It only reads the files.
 
 This capture shows `plug` and then `doctor` on a machine that has no Taskade server yet:
 
@@ -194,6 +197,7 @@ The exit code is 0 when every check passes and 1 when a check fails. `doctor` se
 | `TASKADE_TOKEN` | A personal access token. `plug` reads it only with `--token`. `doctor` uses it for the token check. |
 | `TASKADE_MCP_URL` | Another server URL, for tests. It must use `https://`, except for `localhost` and `127.0.0.1`. |
 | `CLAUDE_CONFIG_DIR`, `CODEX_HOME` | The config folder of Claude Code and of Codex, when you moved it. |
+| `CLAUDE_CODE_PLUGIN_CACHE_DIR` | The plugin folder of Claude Code, when you moved it. |
 
 ## Other commands
 

@@ -25,7 +25,7 @@ The clients are `claude-code` (alias `claude`), `codex`, `cursor`, `vscode` (ali
 - The sign-in opens in the browser of the user and needs no token. For a machine with no browser, ask the user to set `TASKADE_TOKEN`, then add `--token`.
 - Never put a token on the command line. The CLI refuses it.
 - Never print, log or commit a config file that holds a token. Without `--json`, do not copy the output of `plug` to a log or an issue. It can show an old `taskade` entry, the lines near the change and the output of a client command, and these can hold secrets. With `--json`, the object shows none of them, and stderr holds the output of a client command. Only the `error` about invalid JSON can quote a few characters of the file.
-- The CLI does not see a server that a plugin gives. When the Taskade plugin is installed in a client, do not run `plug` for that client.
+- `plug` and `doctor` see the Taskade plugin of Claude Code and of Codex only. When the plugin is installed in another client, do not run `plug` for that client.
 - Read the result of `doctor --json`: `{ ok, server, checks }`. Each check has a `group`, a `status` (`ok`, `fail` or `skip`) and a `message`. It has a `next` when the CLI knows the next step.
 - Exit code 0 means that the CLI ended with no error. It does not mean that the client is connected. For `plug --json`, read `action`.
 - Exit code 1 means an error. Examples are a wrong argument, a failed client command, and a failed `doctor` check.
@@ -41,13 +41,14 @@ The object is the only text on stdout. The output of a client command goes to st
 | `listed` | You gave no client name. | Pick a client from `clients` where `found` is true. | 0 |
 | `preview` | Nothing changed. | Ask the user, then run `apply`. | 0 |
 | `applied` | The client has the server. | Tell the user the `next` step, then offer `firstPrompt`. | 0 |
-| `already_connected` | The client had an equal entry. | When the tools do not show, tell the user the `next` step. | 0 |
+| `already_connected` | The client had an equal entry, or a plugin gives the server. | When the tools do not show, tell the user the `next` step. | 0 |
 | `command_missing` | The command of the client is not on PATH. | Tell the user the `next` step. After that step, ask the user, then run `apply`. | 0 |
 | `manual` | Only the user can add the server. | Give the `link`. If it does not open the form, give the `steps`. Then offer `firstPrompt`. | 0 |
 | `failed` | `error` tells you why. | When `changed` is true, a part of the change is in place. Do the `next` step when there is one. | 1 |
 
 - Use `action`, `changed` and the keys in code. The text in `error`, `next`, `steps` and `warning` can change in a later version.
 - `file` and `backup` are absolute paths. The mask can cut a path in the other texts, so take a path only from these two keys.
+- `plugin` is the id of the plugin that gives the server. The object then has no `file`, because the config file holds no entry.
 - With `--token`, `commands` and `block` show only the start of the token. Run `apply`, and do not copy them.
 
 ## Work on this repository
@@ -61,10 +62,11 @@ The object is the only text on stdout. The output of a client command goes to st
 - In `src/plug.mjs`, write each line with `out`, `errorLine` or `fail`. They send the text through `redact`, which masks tokens. With `--json`, they write nothing, and `printResult` writes the object. It sends each string through `redact`, except the paths in `file` and `backup`. In these two, it masks only a complete token, because a program opens the path.
 - In `src/plug.mjs`, `end`, `ctx.applied`, `ctx.preview` and `fail` set the `action` of the result. Each path must end in one of them, except a declined question, because `--json` never asks. When a step changes something and a later step can fail, set `changed` with `note` directly after that step. Never rename an `action` or a key. A new `action` needs a row in `README.md` and in this file.
 - In `src/plug.mjs`, run a client command with `ctx.run`. With `--token`, it sends the output of the command through `redact`. With `--json`, it sends the output to stderr.
-- In `src/doctor.mjs`, a check calls `add` and prints nothing. `doctor` changes nothing on the machine. Send each request with `request`, which adds the `User-Agent` header and the time limit.
+- In `src/doctor.mjs`, a check calls `add` and prints nothing. `doctor` changes nothing on the machine and starts no client command. Send each request with `request`, which adds the `User-Agent` header and the time limit.
+- `pluginServers` in `src/clients.mjs` reads the plugins of a client from its files. Do not use `claude plugin list` for this, because it can write to the config of Claude Code.
 - Set `redirect: "manual"` on each request that carries the token, so that the token goes only to the server URL.
 - Add a test for each new code path. Use `sandbox`, `fakeCommand` and `fakeMcpServer` from `test/helpers.mjs`. `npm test` runs only the files that the `test` script in `package.json` names.
-- Do a manual run in a temporary folder. Set `HOME` (`USERPROFILE` on Windows) and `PATH` to temporary folders too, remove `CLAUDE_CONFIG_DIR` and `CODEX_HOME` from the environment, and start Node.js with its full path. `plug --yes` changes the real config of a client, and `--project` writes into the current folder.
+- Do a manual run in a temporary folder. Set `HOME` (`USERPROFILE` on Windows) and `PATH` to temporary folders too, remove `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_PLUGIN_CACHE_DIR` and `CODEX_HOME` from the environment, and start Node.js with its full path. `plug --yes` changes the real config of a client, and `--project` writes into the current folder.
 - The npm package holds `bin/`, `src/`, `package.json`, `README.md` and `LICENSE`. This file stays in the repository.
 
 To add a client:

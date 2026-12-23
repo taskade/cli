@@ -2,8 +2,8 @@
 // and where each one keeps its MCP servers. Each client cites the public
 // documentation that shows its config shape and file location.
 
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { readConfig } from "./config-file.mjs";
 import { exists, getEnv, homeDir, which } from "./system.mjs";
 
@@ -146,6 +146,91 @@ function jsonEntry(file, key) {
   if (!config.exists) return { file, missing: true };
   if (config.error) return { file, error: config.error };
   return { file, entry: config.data[key]?.[SERVER_NAME] };
+}
+
+/**
+ * The plugins that are on in Claude Code for this folder, with the file that holds their servers.
+ * Settings files, install records and scopes: https://code.claude.com/docs/en/plugins/loading
+ * `claude plugin list --json` is not used: it starts Claude Code, which can write to its config,
+ * and it also reports a plugin that is installed only for another folder.
+ */
+function claudePlugins(io) {
+  const dir = resolve(io.cwd, getEnv(io.env, "CLAUDE_CONFIG_DIR") || join(homeDir(io), ".claude"));
+  const root = resolve(io.cwd, getEnv(io.env, "CLAUDE_CODE_PLUGIN_CACHE_DIR") || join(dir, "plugins"));
+  // A later file overrides an earlier one, plugin by plugin.
+  const settings = [
+    ["user", join(dir, "settings.json")],
+    ["project", join(io.cwd, ".claude", "settings.json")],
+    ["local", join(io.cwd, ".claude", "settings.local.json")],
+  ].map(([label, file]) => ({ label, plugins: readConfig(file, "enabledPlugins").data?.enabledPlugins || {} }));
+  const enabled = Object.assign({}, ...settings.map((s) => s.plugins));
+  const installed = readConfig(join(root, "installed_plugins.json"), "plugins").data?.plugins || {};
+  const plugins = [];
+  for (const id of Object.keys(enabled).filter((key) => enabled[key] === true)) {
+    const installs = [installed[id]].flat().filter((i) => typeof i?.installPath === "string");
+    // An install with a projectPath works only in that folder.
+    const install = installs.find((i) => !i.projectPath) || installs.find((i) => i.projectPath === io.cwd);
+    if (!install) continue;
+    // "user" means all projects: the install has no projectPath, and the user file turns the plugin on.
+    const label = install.projectPath ? install.scope || "project" : settings.find((s) => s.plugins[id] === true).label;
+    plugins.push({ plugin: id, label, files: [join(install.installPath, ".mcp.json")] });
+  }
+  return plugins;
+}
+
+/**
+ * The file that holds the servers of a Codex plugin: mcp.json for a plugin in the Agent Plugins format,
+ * which has plugin.json at its root, and .mcp.json for each other plugin.
+ */
+function codexServerFile(root) {
+  const schema = readConfig(join(root, "plugin.json")).data?.$schema;
+  return join(root, /^https:\/\/agent-plugins\.org\/schemas\//.test(schema) ? "mcp.json" : ".mcp.json");
+}
+
+/**
+ * The plugins that are on in Codex, with the file that holds their servers.
+ * config.toml tables, plugin formats and the plugin cache: https://developers.openai.com/plugins/build/plugins
+ */
+function codexPlugins(io) {
+  const config = resolve(io.cwd, codexConfigFile(io));
+  const plugins = [];
+  let text;
+  try {
+    text = readFileSync(config, "utf8");
+  } catch {
+    return plugins;
+  }
+  for (const table of text.split(/^(?=[ \t]*\[)/m)) {
+    const id = /^[ \t]*\[\s*plugins\.["']([^"']+)@([^"'@]+)["']\s*\]/.exec(table);
+    // A table with no "enabled" key is on.
+    if (!id || /^\s*enabled\s*=\s*false\b/m.test(table)) continue;
+    const [, name, marketplace] = id;
+    const dir = join(dirname(config), "plugins", "cache", marketplace, name);
+    try {
+      // The cache holds one folder, named after the version.
+      const files = readdirSync(dir).map((version) => codexServerFile(join(dir, version)));
+      plugins.push({ plugin: `${name}@${marketplace}`, label: "user", files });
+    } catch {
+      // On in the config, but not installed on this machine.
+    }
+  }
+  return plugins;
+}
+
+/**
+ * The servers at `url` that a plugin gives to Claude Code or Codex. Read only.
+ * It compares the URL and not the plugin id, because more than one plugin holds the Taskade server.
+ * Returns a list of { plugin, label, entry }. With the label "user", the plugin works in all projects.
+ */
+export function pluginServers(io, clientId, url) {
+  const find = { "claude-code": claudePlugins, codex: codexPlugins }[clientId];
+  if (!find || !url) return [];
+  return find(io).flatMap(({ plugin, label, files }) => {
+    const file = files.find(exists);
+    const servers = (file && readConfig(file, "mcpServers").data?.mcpServers) || {};
+    const entry = Object.values(servers).find((s) => typeof s?.url === "string" && s.url.replace(/\/$/, "") === url.replace(/\/$/, ""));
+    return entry ? [{ plugin, label, entry }] : [];
+  });
 }
 
 /**

@@ -7,7 +7,7 @@
 // The token check follows the Streamable HTTP transport:
 // https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http
 
-import { CLIENTS, RUN, TOKEN_PAGE, clientEntries, serverUrl } from "./clients.mjs";
+import { CLIENTS, RUN, TOKEN_PAGE, clientEntries, pluginServers, serverUrl } from "./clients.mjs";
 import { redact } from "./plug.mjs";
 import { getEnv, tildify } from "./system.mjs";
 
@@ -42,7 +42,7 @@ export async function doctor(io, opts) {
     }
   }
 
-  for (const client of CLIENTS) checkClient(io, client, add);
+  for (const client of CLIENTS) checkClient(io, client, add, url);
 
   const ok = checks.every((c) => c.status !== "fail");
   if (opts.json) {
@@ -352,7 +352,7 @@ async function checkToken(url, token, add, version) {
   return names;
 }
 
-function checkClient(io, client, add) {
+function checkClient(io, client, add, url) {
   if (!client.detect(io)) {
     add("clients", "skip", `${client.name}: not found on this machine.`);
     return;
@@ -369,6 +369,8 @@ function checkClient(io, client, add) {
   const places = clientEntries(io, client.id);
   const found = places.filter((p) => p.entry);
   const broken = places.filter((p) => p.error);
+  // A client uses its own entry before the same server of a plugin.
+  if (!found.length) found.push(...pluginServers(io, client.id, url));
   for (const p of broken) {
     add("clients", "fail", `${client.name}: ${tildify(io, p.file)}: ${p.error}.`, "Fix the file. The client cannot read it either.");
   }
@@ -376,10 +378,11 @@ function checkClient(io, client, add) {
     for (const p of found) {
       const usesToken = Boolean(p.entry.headers?.Authorization || p.entry.bearer_token_env_var);
       const target = p.entry.url || p.entry.serverUrl || "no url";
+      const from = p.plugin ? `from the plugin ${p.plugin}` : `in ${tildify(io, p.file)}`;
       add(
         "clients",
         "ok",
-        `${client.name}: taskade server in ${tildify(io, p.file)} (${p.label}${usesToken ? ", token" : ", sign-in"}) points at ${target}.`,
+        `${client.name}: taskade server ${from} (${p.label}${usesToken ? ", token" : ", sign-in"}) points at ${target}.`,
       );
     }
     return;

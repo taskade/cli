@@ -2,7 +2,7 @@
 // USERPROFILE, APPDATA, and PATH, so no test reads or writes a real client config.
 
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -15,7 +15,7 @@ const FAKE = join(here, "fixtures", "fake-client.mjs");
 const IS_WINDOWS = process.platform === "win32";
 
 const SCRUB =
-  /^(path|home|userprofile|appdata|localappdata|xdg_config_home|codex_home|claude_config_dir|taskade_token|taskade_mcp_url|wayland_display|display)$/i;
+  /^(path|home|userprofile|appdata|localappdata|xdg_config_home|codex_home|claude_config_dir|claude_code_plugin_cache_dir|taskade_token|taskade_mcp_url|wayland_display|display)$/i;
 
 /** A temporary folder with home/, work/ (the current folder) and bin/ (the only PATH entry). */
 export function sandbox(t) {
@@ -57,6 +57,54 @@ export function calls(box, name) {
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
+}
+
+function write(file, text) {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+}
+
+/**
+ * Write the files that `claude plugin install` writes (Claude Code 2.1.355), with the keys that the CLI reads.
+ * `installs` holds the scope of each install record. `on` holds the value of the plugin in each settings file.
+ * Returns the path of each file.
+ */
+export function claudePlugin(
+  box,
+  { url, id = "taskade@taskade-skills", installs = ["user"], on = { user: true }, dir = join(box.home, ".claude"), root = join(dir, "plugins") },
+) {
+  const [name, marketplace] = id.split("@");
+  const installPath = join(root, "cache", marketplace, name, "0.10.4");
+  const settings = {
+    user: join(dir, "settings.json"),
+    project: join(box.cwd, ".claude", "settings.json"),
+    local: join(box.cwd, ".claude", "settings.local.json"),
+  };
+  for (const [scope, file] of Object.entries(settings)) {
+    if (scope in on) write(file, JSON.stringify({ enabledPlugins: { [id]: on[scope] } }));
+    else rmSync(file, { force: true });
+  }
+  const record = (scope) => ({ scope, installPath, version: "0.10.4", ...(scope === "user" ? {} : { projectPath: realpathSync(box.cwd) }) });
+  const files = { ...settings, installed: join(root, "installed_plugins.json"), servers: join(installPath, ".mcp.json") };
+  write(files.installed, JSON.stringify({ version: 2, plugins: { [id]: installs.map(record) } }));
+  write(files.servers, JSON.stringify({ mcpServers: { taskade: { type: "http", url } } }));
+  return files;
+}
+
+/**
+ * Write the files that `codex plugin add` writes (Codex 0.179.0): the table in config.toml and the plugin with its server.
+ * With `agentPlugin`, the plugin has the Agent Plugins format, and mcp.json holds the server. Else .mcp.json holds it.
+ */
+export function codexPlugin(box, { url, id = "taskade@taskade-skills", table = "enabled = true", agentPlugin = true }) {
+  const home = join(box.home, ".codex");
+  const [name, marketplace] = id.split("@");
+  const root = join(home, "plugins", "cache", marketplace, name, "0.10.4");
+  const files = { config: join(home, "config.toml"), servers: join(root, agentPlugin ? "mcp.json" : ".mcp.json") };
+  rmSync(join(home, "plugins"), { recursive: true, force: true });
+  write(join(root, "plugin.json"), JSON.stringify({ name, ...(agentPlugin ? { $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json" } : {}) }));
+  write(files.config, `[marketplaces.${marketplace}]\nsource_type = "git"\n\n[plugins."${id}"]\n${table}\n\n[plugins."other@x"]\nenabled = true\n`);
+  write(files.servers, JSON.stringify({ mcpServers: { taskade: { type: "streamable-http", url } } }));
+  return files;
 }
 
 /** Run the CLI as a child process. Its stdin is a pipe, so it is not interactive. */
