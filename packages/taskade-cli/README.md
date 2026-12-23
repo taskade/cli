@@ -10,7 +10,7 @@ npx taskade-cli doctor
 | Command | Official command | What it does |
 | --- | --- | --- |
 | `npx taskade-cli plug` | `npx @taskade/cli plug` | Lists the AI clients on your machine and the command that connects each one to the hosted Taskade MCP server. Changes nothing. |
-| `npx taskade-cli doctor` | `npx @taskade/cli doctor` | Checks why a connection fails and gives the next step. Changes nothing. |
+| `npx taskade-cli doctor` | `npx @taskade/cli doctor` | Checks why a connection fails. Gives the next step when it knows one. Changes nothing. |
 
 The clients are Claude Code, Codex, Grok Build (formerly Cursor), VS Code and Claude Desktop. The hosted server, `https://www.taskade.com/mcp`, uses OAuth sign-in and works on every Taskade plan, Free included.
 

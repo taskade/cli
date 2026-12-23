@@ -1,6 +1,6 @@
 {
   "name": "taskade",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Run the official Taskade CLI with npx taskade. Taskade is a workspace for projects, AI agents and automations. Taskade Genesis builds a running app from one prompt. Links to the MCP server, REST API, OpenAPI, webhooks and agent skills.",
   "keywords": [
     "taskade",

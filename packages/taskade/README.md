@@ -16,12 +16,14 @@ This package is the shortest way to run the official Taskade CLI, [`@taskade/cli
 | --- | --- |
 | `npx taskade plug` | Lists the AI clients on your machine. Changes nothing. |
 | `npx taskade plug claude-code` | Connects one client to the hosted Taskade MCP server. In a terminal, it shows the change and asks before it applies it. |
-| `npx taskade doctor` | Checks why a connection fails and gives the next step. Changes nothing. |
+| `npx taskade doctor` | Checks why a connection fails. Gives the next step when it knows one. Changes nothing. |
 | `npx taskade help` | Shows every command and option. |
 
 The clients are `claude-code`, `codex`, `cursor` for Grok Build (formerly Cursor), `vscode` and `claude-desktop`.
 
-In a script or an AI agent, write `npx -y taskade`. Then `npx` does not ask before it downloads the package. The command `npx @taskade/cli` runs the same CLI.
+In a script or an AI agent, write `npx -y taskade`. Then `npx` does not ask before it downloads the package. With no terminal, `plug <client>` only shows the change. Add `--yes` after the user agrees to it.
+
+The command `npx @taskade/cli` runs the same CLI.
 
 ## Build with Taskade
 
@@ -41,7 +43,7 @@ In a script or an AI agent, write `npx -y taskade`. Then `npx` does not ask befo
 
 - **Projects and tasks** (MCP server and API): create, read, update, complete, move and assign tasks, and set dates, notes and custom fields.
 - **AI agents** (MCP server and API): create an agent, add knowledge to it, and ask it a question.
-- **Automations** (MCP server): create an automation, turn it on or off, run it, and read its runs. A webhook can also start an automation.
+- **Automations** (MCP server): create an automation, turn it on or off, run it, and read its runs. ChatGPT and Codex do not get the tools that create, change or run an automation. A webhook can also start an automation.
 - **Taskade Genesis apps** (MCP server): ask Taskade EVE, the AI builder inside Taskade, to build an app, and read and edit the app files.
 
 ## Call the API
@@ -93,7 +95,7 @@ npx taskade plug cursor
 npx taskade plug vscode
 ```
 
-The command adds the hosted Taskade MCP server, `https://www.taskade.com/mcp`, to the client. Then sign in to Taskade in your browser. For another client, add the same URL as a remote MCP server. The steps for each client are at https://www.taskade.com/docs/mcp.
+In a terminal, the command shows the change and asks you. After a "y", it adds the hosted Taskade MCP server, `https://www.taskade.com/mcp`, to the client. Then sign in to Taskade in your browser. For another client, add the same URL as a remote MCP server. The steps for each client are at https://www.taskade.com/docs/mcp.
 
 An AI agent can also set itself up. Paste this line into it:
 
