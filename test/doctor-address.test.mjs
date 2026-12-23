@@ -158,6 +158,29 @@ test("the next step names the client and the scope, and keeps the kind of access
   }
 });
 
+test("doctor reads the address in each form of config.toml that Codex loads", async (t) => {
+  const box = sandbox(t);
+  fakeCommand(box, "codex");
+  const { url } = await fakeMcpServer(t);
+  const file = join(box.home, ".codex", "config.toml");
+  mkdirSync(dirname(file));
+  for (const config of [
+    (address) => `[mcp_servers.taskade]\nurl = "${address}"\n`,
+    (address) => `[mcp_servers.taskade]\nurl = '${address}' # the server\n`,
+    (address) => `[mcp_servers.taskade]\nurl = """${address}"""\n`,
+    (address) => `[mcp_servers.taskade]\nurl = "${address.replace("/mcp", "/\\u006dcp")}"\n`,
+    (address) => `[mcp_servers]\ntaskade = { url = "${address}" }\n`,
+    (address) => `mcp_servers.taskade.url = '${address}'\n`,
+  ]) {
+    for (const [address, status, end] of [[url, "ok", "."], [NO_WWW, "fail", ` and not at ${url}.`]]) {
+      writeFileSync(file, config(address));
+      const [check] = entryChecks(await runCli(box, DOCTOR, { TASKADE_MCP_URL: url }));
+      assert.equal(check?.status, status, config(address));
+      assert.ok(check.message.endsWith(` points at ${address}${end}`), check.message);
+    }
+  }
+});
+
 test("doctor finds each kind of token in config.toml, and shows none", async (t) => {
   const box = sandbox(t);
   fakeCommand(box, "codex");

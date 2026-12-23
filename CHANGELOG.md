@@ -6,6 +6,7 @@
 
 - `doctor` says `fail` and exits 1 when a `taskade` entry points at another address, for example `https://taskade.com/mcp` without `www.`. The line names both addresses, and `Next:` gives the command that replaces the entry. `doctor` said `ok`, and its last line said "Every check passed." (#27)
 - `doctor` says `token` for an entry with the header name `authorization` in lower case, and for a Codex entry with that header in `http_headers` or `env_http_headers`. It said `sign-in`. (#27)
+- `doctor` reads the URL of a Codex entry in each form of TOML, for example in single quotes. It said that the entry points at "no url", or that Codex has no `taskade` server. (#27)
 
 ## 0.3.1
 
