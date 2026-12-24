@@ -28,6 +28,7 @@ Set up Taskade for me. Read and follow https://www.taskade.com/SKILL.md
 
 - The Taskade skills: [taskade/skills](https://github.com/taskade/skills)
 - The Taskade MCP server and plugin: [taskade/mcp](https://github.com/taskade/mcp)
+- The app kit template, a starter kit for a Taskade Genesis app as JSON files: [taskade/app-kit-template](https://github.com/taskade/app-kit-template)
 - The CLI docs: [Taskade CLI](https://docs.taskade.com/developers/cli)
 - The hosted server guide: [Hosted Taskade MCP](https://www.taskade.com/docs/mcp/hosted-mcp)
 - The Taskade documentation: [docs.taskade.com](https://docs.taskade.com) (open source at [taskade/docs](https://github.com/taskade/docs))
@@ -127,7 +128,7 @@ npx -y @taskade/cli plug cursor --yes --json
   "client": "cursor",
   "action": "applied",
   "changed": true,
-  "version": "0.3.5",
+  "version": "0.3.6",
   "file": "/home/you/.cursor/mcp.json",
   "block": {
     "mcpServers": {
@@ -257,7 +258,7 @@ npx -y @taskade/cli doctor --json
 ```json
 {
   "ok": false,
-  "version": "0.3.5",
+  "version": "0.3.6",
   "server": "https://www.taskade.com/mcp",
   "checks": [
     {
