@@ -10,6 +10,10 @@ import { HAS_PTY, calls, claudePlugin, codexPlugin, downUrl, fakeCommand, gitFol
 const SERVER = "https://www.taskade.com/mcp";
 const TOKEN = "tskdp_secret_value_0123456789";
 const POSIX = process.platform !== "win32";
+// The command of VS Code as `plug` prints it. test/printed-command.test.mjs runs this line in each shell.
+const CODE_LINE = POSIX
+  ? `code --add-mcp '{"name":"taskade","type":"http","url":"https://www.taskade.com/mcp"}'`
+  : String.raw`code --add-mcp "{\""name\"":\""taskade\"",\""type\"":\""http\"",\""url\"":\""https://www.taskade.com/mcp\""}"`;
 const CLAUDE_FORM = "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Taskade&connectorUrl=";
 const CLAUDE_LINK = `${CLAUDE_FORM}https%3A%2F%2Fwww.taskade.com%2Fmcp`;
 const CLIPBOARD = { darwin: "pbcopy", win32: "clip" }[process.platform] || "xclip";
@@ -74,7 +78,8 @@ test("plug vscode --print shows the code --add-mcp command", async (t) => {
   const box = sandbox(t);
   const r = await runCli(box, ["plug", "vscode", "--print"]);
   assert.equal(r.code, 0);
-  assert.match(r.stdout, /code --add-mcp '\{"name":"taskade","type":"http","url":"https:\/\/www\.taskade\.com\/mcp"\}'/);
+  assert.ok(r.stdout.includes(`  ${CODE_LINE}
+`), r.stdout);
 });
 
 test("plug vscode --project --print shows the .vscode/mcp.json block with servers", async (t) => {
@@ -975,8 +980,6 @@ test("--json with no --yes: preview, for each client", async (t) => {
   const box = sandbox(t);
   for (const name of ["claude", "codex", "code"]) fakeCommand(box, name);
   const add = `claude mcp add --transport http --scope user taskade ${SERVER}`;
-  const entry = `{"name":"taskade","type":"http","url":"${SERVER}"}`;
-  const quoted = POSIX ? `'${entry}'` : `"${entry.replaceAll('"', '\\""')}"`;
   const cases = [
     ["claude", { client: "claude-code", file: join(box.home, ".claude.json"), commands: [add] }],
     [
@@ -987,7 +990,7 @@ test("--json with no --yes: preview, for each client", async (t) => {
         commands: [`codex mcp add taskade --url ${SERVER}`, "codex mcp login taskade"],
       },
     ],
-    ["vscode", { client: "vscode", commands: [`code --add-mcp ${quoted}`] }],
+    ["vscode", { client: "vscode", commands: [CODE_LINE] }],
     ["cursor", { client: "cursor", file: cursorFile(box), block: { mcpServers: { taskade: { url: SERVER } } } }],
   ];
   for (const [client, expected] of cases) {
