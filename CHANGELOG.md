@@ -8,6 +8,10 @@ On Windows, the client command that `plug` prints works when you copy it. On mac
 
 - On Windows, `plug` prints the client command with double quotes, and the same line works in `cmd.exe`, Windows PowerShell 5.1 and PowerShell 7. The line had single quotes. `cmd.exe` made them a part of the argument, and PowerShell removed the quotes of the JSON, so `code --add-mcp` got an entry that is not JSON. `commands` in `plug --json` holds the same line. `plug vscode --yes` was right before too, because it does not use this line.
 
+### Changed
+
+- The `description` in `package.json` says that the CLI gives the steps for Claude Desktop. It said that the CLI connects Claude Desktop, but the user adds the connector.
+
 ### Added
 
 - A test copies each printed command into each shell of the system and reads the arguments that the client command gets.
