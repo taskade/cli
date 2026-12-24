@@ -253,8 +253,9 @@ function show(value) {
  * @param {string} arg
  */
 function quoteForWindows(arg) {
-  if (/[$`]/.test(arg)) return `'${arg.replace(/'/g, "''").replace(/(\\*)"/g, '$1$1\\"')}'`;
-  return `"${arg.replace(/(\\*)"/g, '$1$1\\""')}"`;
+  /** @param {string} quote */
+  const escape = (quote) => arg.replace(/\\+"?|"/g, (run) => (run.endsWith('"') ? run.slice(0, -1).repeat(2) + quote : run));
+  return /[$`]/.test(arg) ? `'${escape('\\"').replace(/'/g, "''")}'` : `"${escape('\\""')}"`;
 }
 
 /**
