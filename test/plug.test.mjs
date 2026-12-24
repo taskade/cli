@@ -975,6 +975,8 @@ test("--json with no --yes: preview, for each client", async (t) => {
   const box = sandbox(t);
   for (const name of ["claude", "codex", "code"]) fakeCommand(box, name);
   const add = `claude mcp add --transport http --scope user taskade ${SERVER}`;
+  const entry = `{"name":"taskade","type":"http","url":"${SERVER}"}`;
+  const quoted = POSIX ? `'${entry}'` : `"${entry.replaceAll('"', '\\""')}"`;
   const cases = [
     ["claude", { client: "claude-code", file: join(box.home, ".claude.json"), commands: [add] }],
     [
@@ -985,7 +987,7 @@ test("--json with no --yes: preview, for each client", async (t) => {
         commands: [`codex mcp add taskade --url ${SERVER}`, "codex mcp login taskade"],
       },
     ],
-    ["vscode", { client: "vscode", commands: [`code --add-mcp '{"name":"taskade","type":"http","url":"${SERVER}"}'`] }],
+    ["vscode", { client: "vscode", commands: [`code --add-mcp ${quoted}`] }],
     ["cursor", { client: "cursor", file: cursorFile(box), block: { mcpServers: { taskade: { url: SERVER } } } }],
   ];
   for (const [client, expected] of cases) {

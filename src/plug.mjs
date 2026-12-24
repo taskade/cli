@@ -244,11 +244,17 @@ function show(value) {
 }
 
 /**
+ * One line that a person can copy into a shell. On Windows, the same line works in cmd.exe and in PowerShell.
+ * There, `\""` gives one quote: PowerShell reads `""` as a quote, and the client command reads `\"` as a quote.
+ * In cmd.exe, a text in such quotes can hold no space. Only the entry with a token has one, and the line hides that token.
+ * @param {Io} io
  * @param {string} file
  * @param {string[]} args
  */
-function commandLine(file, args) {
-  return [file, ...args].map((a) => (/^[\w\-.:/=@]+$/.test(a) ? a : `'${a.replace(/'/g, "'\\''")}'`)).join(" ");
+function commandLine(io, file, args) {
+  /** @param {string} a */
+  const quote = (a) => (io.platform === "win32" ? `"${a.replace(/"/g, '\\""')}"` : `'${a.replace(/'/g, "'\\''")}'`);
+  return [file, ...args].map((a) => (/^[\w\-.:/=@]+$/.test(a) ? a : quote(a))).join(" ");
 }
 
 /**
@@ -538,7 +544,7 @@ async function plugClaudeCode(ctx) {
   }
 
   out("Claude Code adds the server with its own command:");
-  out(`  ${commandLine("claude", args)}`);
+  out(`  ${commandLine(io, "claude", args)}`);
   const userFile = getEnv(io.env, "CLAUDE_CONFIG_DIR") ? tildify(io, file) : "~/.claude.json";
   out(
     opts.project
@@ -546,7 +552,7 @@ async function plugClaudeCode(ctx) {
       : `Claude Code keeps the server in ${userFile}, for all of your projects.`,
   );
   const warning = token ? tokenWarning(ctx, tildify(io, file), opts.project) : undefined;
-  note({ commands: (existing ? [remove, args] : [args]).map((a) => commandLine("claude", a)), warning });
+  note({ commands: (existing ? [remove, args] : [args]).map((a) => commandLine(io, "claude", a)), warning });
   if (existing) {
     note({ replaces: true });
     out(`Claude Code already has a different server named taskade in ${tildify(io, file)}.`);
@@ -554,7 +560,7 @@ async function plugClaudeCode(ctx) {
     out(show(existing));
     out("New entry:");
     out(show(expected));
-    out(`The CLI removes the current entry first: ${commandLine("claude", remove)}`);
+    out(`The CLI removes the current entry first: ${commandLine(io, "claude", remove)}`);
   }
 
   const bin = which(io, "claude");
@@ -615,7 +621,7 @@ async function plugCodex(ctx) {
       out(next);
       return end("already_connected", { next });
     }
-    const next = `If Codex asks you to sign in, run: ${commandLine("codex", login)}`;
+    const next = `If Codex asks you to sign in, run: ${commandLine(io, "codex", login)}`;
     out(next);
     return end("already_connected", { next });
   }
@@ -623,20 +629,20 @@ async function plugCodex(ctx) {
   if (plugin) {
     out(`Codex has the taskade server through the plugin ${plugin.plugin}.`);
     out("Already connected. Nothing changed.");
-    const next = `If Codex asks you to sign in, run: ${commandLine("codex", login)}`;
+    const next = `If Codex asks you to sign in, run: ${commandLine(io, "codex", login)}`;
     out(next);
     return end("already_connected", { file: undefined, plugin: plugin.plugin, next });
   }
 
   out("Codex adds the server with its own commands:");
-  out(`  ${commandLine("codex", args)}`);
-  if (!token) out(`  ${commandLine("codex", login)}`);
+  out(`  ${commandLine(io, "codex", args)}`);
+  if (!token) out(`  ${commandLine(io, "codex", login)}`);
   if (token) {
     out("Codex reads the token from TASKADE_TOKEN each time it starts.");
     out("The config file holds only the variable name.");
     out("Set TASKADE_TOKEN in the environment where Codex runs.");
   }
-  note({ commands: (token ? [args] : [args, login]).map((a) => commandLine("codex", a)) });
+  note({ commands: (token ? [args] : [args, login]).map((a) => commandLine(io, "codex", a)) });
   if (existing) {
     note({ replaces: true });
     out(`Codex already has a different server named taskade in ${tildify(io, file)}.`);
@@ -653,8 +659,8 @@ async function plugCodex(ctx) {
   if (!(await confirm(ctx, existing ? "Replace the entry and run these commands?" : "Run these commands?"))) return 0;
 
   const signInFailed = () =>
-    fail("sign_in_failed", `The sign-in did not finish. The server is added. Run this to sign in: ${commandLine("codex", login)}`, {
-      next: `To sign in, run: ${commandLine("codex", login)}`,
+    fail("sign_in_failed", `The sign-in did not finish. The server is added. Run this to sign in: ${commandLine(io, "codex", login)}`, {
+      next: `To sign in, run: ${commandLine(io, "codex", login)}`,
     });
   const added = await run(bin, args, { capture: true });
   // A new Codex writes its config before it starts the sign-in, so a failed add can leave the server added.
@@ -681,9 +687,9 @@ async function plugVsCodeUser(ctx) {
   const args = ["--add-mcp", JSON.stringify(entry)];
 
   out("VS Code adds the server to your user profile with its own command:");
-  out(`  ${commandLine("code", args)}`);
+  out(`  ${commandLine(io, "code", args)}`);
   const warning = token ? tokenWarning(ctx, "your VS Code user profile", false, "the profile") : undefined;
-  note({ commands: [commandLine("code", args)], warning });
+  note({ commands: [commandLine(io, "code", args)], warning });
 
   const bin = which(io, "code");
   if (!bin) {
