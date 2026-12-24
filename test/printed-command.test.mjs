@@ -11,6 +11,8 @@ import { calls, fakeCommand, runCli, sandbox } from "./helpers.mjs";
 const SERVER = "https://www.taskade.com/mcp";
 // cmd.exe and a POSIX shell give "&" a meaning outside quotes.
 const QUERY = "https://mcp.example.com/mcp?a=1&b=2";
+// A POSIX shell and PowerShell read a variable here.
+const DOLLAR = "https://mcp.example.com/mcp/$HOME";
 const TOKEN = "tskdp_good_token_123";
 const WINDOWS = process.platform === "win32";
 
@@ -39,21 +41,24 @@ function argumentsOf(t, command, [, program, args], line) {
 
 const add = (url) => ["mcp", "add", "--transport", "http", "--scope", "user", "taskade", url];
 const entry = (url) => ["--add-mcp", JSON.stringify({ name: "taskade", type: "http", url })];
+// The last value names the Windows shells where no line works. Only a TASKADE_MCP_URL with "&" or "$" meets this.
+// PowerShell gives a .cmd file a URL without its quotes, so cmd.exe ends it at "&". cmd.exe does not read single quotes.
 const CASES = [
   ["claude-code", "claude", {}, add(SERVER)],
-  ["claude-code", "claude", { TASKADE_MCP_URL: QUERY }, add(QUERY)],
+  ["claude-code", "claude", { TASKADE_MCP_URL: QUERY }, add(QUERY), /PowerShell/],
+  ["claude-code", "claude", { TASKADE_MCP_URL: DOLLAR }, add(DOLLAR), /cmd/],
   ["claude-code --token", "claude", { TASKADE_TOKEN: TOKEN }, [...add(SERVER), "--header", `Authorization: Bearer ${TOKEN}`]],
   ["codex", "codex", {}, ["mcp", "add", "taskade", "--url", SERVER]],
+  ["codex", "codex", { TASKADE_MCP_URL: DOLLAR }, ["mcp", "add", "taskade", "--url", DOLLAR], /cmd/],
   ["vscode", "code", {}, entry(SERVER)],
   ["vscode", "code", { TASKADE_MCP_URL: QUERY }, entry(QUERY)],
+  ["vscode", "code", { TASKADE_MCP_URL: DOLLAR }, entry(DOLLAR), /cmd/],
 ];
 
 for (const shell of SHELLS) {
   test(`the command that plug prints works in ${shell[0]}`, { skip: !existsSync(shell[1]) && "not on this machine" }, async (t) => {
-    for (const [args, command, extraEnv, expected] of CASES) {
-      // PowerShell gives a .cmd file this argument without its quotes, so cmd.exe ends it at "&". No line works in both shells.
-      // Only a TASKADE_MCP_URL with "&" meets this, and `plug --yes` refuses such a URL for a .cmd file.
-      if (command === "claude" && extraEnv.TASKADE_MCP_URL && shell[0].includes("PowerShell")) continue;
+    for (const [args, command, extraEnv, expected, notIn] of CASES) {
+      if (notIn?.test(shell[0])) continue;
       const label = `plug ${args} ${JSON.stringify(extraEnv)}`;
       await t.test(label, async () => {
         const words = args.split(" ");

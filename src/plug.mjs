@@ -244,16 +244,27 @@ function show(value) {
 }
 
 /**
- * One line that a person can copy into a shell. On Windows, the same line works in cmd.exe and in PowerShell.
- * There, `\""` gives one quote: PowerShell reads `""` as a quote, and the client command reads `\"` as a quote.
+ * Quote an argument for a line that a person copies on Windows. The same line works in cmd.exe and in PowerShell.
+ * `\""` gives one quote: PowerShell reads `""` as a quote, and the client command reads `\"` as a quote.
  * In cmd.exe, a text in such quotes can hold no space. Only the entry with a token has one, and the line hides that token.
+ * PowerShell changes "$" and "`" in double quotes. Only a TASKADE_MCP_URL can hold one, and no line for it works in both shells.
+ * Such an argument has the single quotes of PowerShell, so that a copied line never adds another URL there.
+ * @param {string} arg
+ */
+function quoteForWindows(arg) {
+  if (/[$`]/.test(arg)) return `'${arg.replace(/'/g, "''").replace(/"/g, '\\"')}'`;
+  return `"${arg.replace(/"/g, '\\""')}"`;
+}
+
+/**
+ * One line that a person can copy into a shell.
  * @param {Io} io
  * @param {string} file
  * @param {string[]} args
  */
 function commandLine(io, file, args) {
   /** @param {string} a */
-  const quote = (a) => (io.platform === "win32" ? `"${a.replace(/"/g, '\\""')}"` : `'${a.replace(/'/g, "'\\''")}'`);
+  const quote = (a) => (io.platform === "win32" ? quoteForWindows(a) : `'${a.replace(/'/g, "'\\''")}'`);
   return [file, ...args].map((a) => (/^[\w\-.:/=@]+$/.test(a) ? a : quote(a))).join(" ");
 }
 
