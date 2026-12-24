@@ -78,8 +78,7 @@ test("plug vscode --print shows the code --add-mcp command", async (t) => {
   const box = sandbox(t);
   const r = await runCli(box, ["plug", "vscode", "--print"]);
   assert.equal(r.code, 0);
-  assert.ok(r.stdout.includes(`  ${CODE_LINE}
-`), r.stdout);
+  assert.ok(r.stdout.includes(`  ${CODE_LINE}\n`), r.stdout);
 });
 
 test("plug vscode --project --print shows the .vscode/mcp.json block with servers", async (t) => {
