@@ -246,14 +246,15 @@ function show(value) {
 /**
  * Quote an argument for a line that a person copies on Windows. The same line works in cmd.exe and in PowerShell.
  * `\""` gives one quote: PowerShell reads `""` as a quote, and the client command reads `\"` as a quote.
+ * The client command also reads two backslashes before a quote as one, as in quoteForCmd of src/system.mjs.
  * In cmd.exe, a text in such quotes can hold no space. Only the entry with a token has one, and the line hides that token.
  * PowerShell changes "$" and "`" in double quotes. Only a TASKADE_MCP_URL can hold one, and no line for it works in both shells.
  * Such an argument has the single quotes of PowerShell, so that a copied line never adds another URL there.
  * @param {string} arg
  */
 function quoteForWindows(arg) {
-  if (/[$`]/.test(arg)) return `'${arg.replace(/'/g, "''").replace(/"/g, '\\"')}'`;
-  return `"${arg.replace(/"/g, '\\""')}"`;
+  if (/[$`]/.test(arg)) return `'${arg.replace(/'/g, "''").replace(/(\\*)"/g, '$1$1\\"')}'`;
+  return `"${arg.replace(/(\\*)"/g, '$1$1\\""')}"`;
 }
 
 /**

@@ -13,6 +13,8 @@ const SERVER = "https://www.taskade.com/mcp";
 const QUERY = "https://mcp.example.com/mcp?a=1&b=2";
 // A POSIX shell and PowerShell read a variable here.
 const DOLLAR = "https://mcp.example.com/mcp/$HOME";
+// In the JSON entry, this backslash stands before a quote.
+const BACKSLASH = "https://mcp.example.com/mcp\\";
 const TOKEN = "tskdp_good_token_123";
 const WINDOWS = process.platform === "win32";
 
@@ -53,6 +55,7 @@ const CASES = [
   ["vscode", "code", {}, entry(SERVER)],
   ["vscode", "code", { TASKADE_MCP_URL: QUERY }, entry(QUERY)],
   ["vscode", "code", { TASKADE_MCP_URL: DOLLAR }, entry(DOLLAR), /cmd/],
+  ["vscode", "code", { TASKADE_MCP_URL: BACKSLASH }, entry(BACKSLASH)],
 ];
 
 for (const shell of SHELLS) {
